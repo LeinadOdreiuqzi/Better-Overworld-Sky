@@ -72,6 +72,12 @@ public final class SkyConfig {
 	public float auroraOpacity = 0.34f;
 	public float auroraColdTemperatureThreshold = 0.15f;
 
+	// Biome & Altitude Sky Profiles
+	public boolean enableBiomeSkyProfiles = true;
+	public float biomeTransitionSpeed = 0.35f;
+	public boolean enableAltitudeClarity = true;
+	public boolean enableColdMoonIceRing = true;
+
 	public static SkyConfig get() {
 		return instance;
 	}
@@ -149,6 +155,8 @@ public final class SkyConfig {
 
 		auroraOpacity = clampFloat(auroraOpacity, 0.0f, 1.0f);
 		auroraColdTemperatureThreshold = clampFloat(auroraColdTemperatureThreshold, -0.5f, 1.0f);
+
+		biomeTransitionSpeed = clampFloat(biomeTransitionSpeed, 0.05f, 3.0f);
 	}
 
 	private static int clampInt(int value, int min, int max) {

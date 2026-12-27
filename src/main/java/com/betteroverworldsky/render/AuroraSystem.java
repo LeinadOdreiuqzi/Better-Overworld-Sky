@@ -126,7 +126,7 @@ public final class AuroraSystem implements AutoCloseable {
 		RenderSystem.AutoStorageIndexBuffer quadIndices,
 		double timeSeconds,
 		float starBrightness,
-		boolean inColdBiome,
+		BiomeSkyProfile.State biome,
 		SkyConfig config
 	) {
 		float dt = 0.0f;
@@ -135,8 +135,8 @@ public final class AuroraSystem implements AutoCloseable {
 		}
 		lastTimeSeconds = timeSeconds;
 
-		float target = (config.enableAuroras && inColdBiome && starBrightness > 0.15f)
-			? Mth.clamp((starBrightness - 0.15f) / 0.55f, 0.0f, 1.0f)
+		float target = (config.enableAuroras && biome.auroraIntensity > 0.01f && starBrightness > 0.15f)
+			? Mth.clamp((starBrightness - 0.15f) / 0.55f, 0.0f, 1.0f) * biome.auroraIntensity
 			: 0.0f;
 
 		float blend = Math.min(1.0f, dt * 0.45f);
@@ -168,7 +168,7 @@ public final class AuroraSystem implements AutoCloseable {
 
 			GpuBufferSlice dynamicSlice = RenderSystem.getDynamicUniforms().writeTransform(
 				new Matrix4f(mvStack),
-				new Vector4f(alpha, alpha, alpha, alpha)
+				new Vector4f(alpha * biome.auroraR, alpha * biome.auroraG, alpha * biome.auroraB, alpha)
 			);
 
 			GpuBuffer indexBuffer = quadIndices.getBuffer(ribbonIndexCounts[i]);

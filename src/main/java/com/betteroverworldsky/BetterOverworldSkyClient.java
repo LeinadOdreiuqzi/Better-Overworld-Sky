@@ -1,6 +1,7 @@
 package com.betteroverworldsky;
 
 import com.betteroverworldsky.config.SkyConfig;
+import com.betteroverworldsky.render.BiomeSkyProfile;
 import com.betteroverworldsky.render.PlanetSystem;
 import com.betteroverworldsky.render.SkyPipelines;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
@@ -9,6 +10,7 @@ import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallba
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -59,6 +61,7 @@ public final class BetterOverworldSkyClient implements ClientModInitializer {
 						+ " | LunarHalo=" + cfg.enableLunarHalo
 						+ " | NorthStar=" + cfg.enableNorthStar
 						+ " | Auroras=" + cfg.enableAuroras
+						+ " | BiomeProfiles=" + cfg.enableBiomeSkyProfiles
 				));
 				return 1;
 			}))
@@ -75,6 +78,19 @@ public final class BetterOverworldSkyClient implements ClientModInitializer {
 				ctx.getSource().sendFeedback(Component.literal(
 					"[Better Overworld Sky] Calendar: Year " + year + ", Day " + dayOfYear + "/" + (int) PlanetSystem.MC_YEAR_DAYS
 				));
+
+				if (mc.player != null) {
+					SkyConfig cfg = SkyConfig.get();
+					BlockPos pos = mc.player.blockPosition();
+					BiomeSkyProfile.Category category = BiomeSkyProfile.classify(mc.level.getBiome(pos), pos, mc.level.getSeaLevel(), cfg);
+					float altBonus = BiomeSkyProfile.computeAltitudeFactor(mc.player.getY(), cfg);
+					ctx.getSource().sendFeedback(Component.literal(String.format(
+						" Biome Profile: %s | Altitude Clarity: %.0f%% (Y=%d)",
+						category.displayName,
+						altBonus * 100.0f,
+						pos.getY()
+					)));
+				}
 
 				List<PlanetSystem.PlanetEphemeris> list = PlanetSystem.computeAllEphemerides(mcDays);
 				for (PlanetSystem.PlanetEphemeris eph : list) {

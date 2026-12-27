@@ -78,6 +78,7 @@ public final class ShootingStarSystem implements AutoCloseable {
 		RenderSystem.AutoStorageIndexBuffer quadIndices,
 		double timeSeconds,
 		float starBrightness,
+		float biomeFrequencyMultiplier,
 		SkyConfig config
 	) {
 		if (!config.enableShootingStars || starBrightness <= 0.15f) {
@@ -105,7 +106,7 @@ public final class ShootingStarSystem implements AutoCloseable {
 			}
 		}
 
-		spawnCooldownSeconds -= dt * config.shootingStarFrequency;
+		spawnCooldownSeconds -= dt * config.shootingStarFrequency * biomeFrequencyMultiplier;
 		if (spawnCooldownSeconds <= 0.0f && activeCount < activeCap) {
 			spawnMeteor();
 			spawnCooldownSeconds = 9.0f + random.nextFloat() * 13.0f;

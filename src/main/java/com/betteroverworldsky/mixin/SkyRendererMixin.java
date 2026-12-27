@@ -1,6 +1,7 @@
 package com.betteroverworldsky.mixin;
 
 import com.betteroverworldsky.config.SkyConfig;
+import com.betteroverworldsky.render.BiomeSkyProfile;
 import com.betteroverworldsky.render.EnhancedSkyRenderer;
 import com.betteroverworldsky.render.PlanetSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -10,6 +11,7 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.SkyRenderer;
 import net.minecraft.client.renderer.state.level.SkyRenderState;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
 import net.minecraft.world.level.MoonPhase;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.dimension.DimensionType;
@@ -46,18 +48,19 @@ public abstract class SkyRendererMixin {
 		double timeSeconds = (level.getGameTime() + partialTick) * 0.05;
 		double mcDays = PlanetSystem.getWorldDays(level, partialTick);
 		BlockPos pos = camera.blockPosition();
-		Biome biome = level.getBiome(pos).value();
+		Holder<Biome> biomeHolder = level.getBiome(pos);
 		SkyConfig config = SkyConfig.get();
-		boolean coldBiome = biome.getBaseTemperature() <= config.auroraColdTemperatureThreshold
-			|| biome.coldEnoughToSnow(pos, level.getSeaLevel());
+		BiomeSkyProfile.Category category = BiomeSkyProfile.classify(biomeHolder, pos, level.getSeaLevel(), config);
 		bos$getOrCreateRenderer().updateEnvironmentState(
 			timeSeconds,
 			mcDays,
 			renderState.sunAngle,
 			renderState.rainBrightness,
-			coldBiome,
+			category,
+			camera.position().y,
 			camera.yRot(),
-			camera.xRot()
+			camera.xRot(),
+			config
 		);
 	}
 

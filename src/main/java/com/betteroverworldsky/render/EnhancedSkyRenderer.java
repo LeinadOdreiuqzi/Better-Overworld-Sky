@@ -86,12 +86,16 @@ public final class EnhancedSkyRenderer implements AutoCloseable {
 	private GpuBuffer lunarHaloBuffer;
 	private int lunarHaloIndexCount;
 
+	private GpuBuffer moonIceRingBuffer;
+	private int moonIceRingIndexCount;
+
+	private final BiomeSkyProfile.State biomeState = new BiomeSkyProfile.State();
+
 	private long builtConfigVersion = -1L;
 	private double currentTimeSeconds = 0.0;
 	private double currentMcDays = 0.0;
 	private float currentSunAngleRad = 0.0f;
 	private float currentRainBrightness = 1.0f;
-	private boolean inColdBiome = false;
 	private float cameraYawDeg = 0.0f;
 	private float cameraPitchDeg = 0.0f;
 
@@ -108,17 +112,19 @@ public final class EnhancedSkyRenderer implements AutoCloseable {
 		double mcDays,
 		float sunAngleRad,
 		float rainBrightness,
-		boolean coldBiome,
+		BiomeSkyProfile.Category biomeCategory,
+		double cameraY,
 		float yawDeg,
-		float pitchDeg
+		float pitchDeg,
+		SkyConfig config
 	) {
 		this.currentTimeSeconds = timeSeconds;
 		this.currentMcDays = mcDays;
 		this.currentSunAngleRad = sunAngleRad;
 		this.currentRainBrightness = rainBrightness;
-		this.inColdBiome = coldBiome;
 		this.cameraYawDeg = yawDeg;
 		this.cameraPitchDeg = pitchDeg;
+		this.biomeState.update(biomeCategory, cameraY, timeSeconds, config);
 	}
 
 	private void ensureUpToDate(SkyConfig config) {
@@ -134,6 +140,7 @@ public final class EnhancedSkyRenderer implements AutoCloseable {
 		this.milkyWayBuffer = buildMilkyWay(config);
 		this.northStarBuffer = buildNorthStar(config);
 		this.lunarHaloBuffer = buildLunarHalo();
+		this.moonIceRingBuffer = buildMoonIceRing();
 		this.builtConfigVersion = SkyConfig.getVersion();
 	}
 
@@ -156,6 +163,10 @@ public final class EnhancedSkyRenderer implements AutoCloseable {
 		if (lunarHaloBuffer != null) {
 			lunarHaloBuffer.close();
 			lunarHaloBuffer = null;
+		}
+		if (moonIceRingBuffer != null) {
+			moonIceRingBuffer.close();
+			moonIceRingBuffer = null;
 		}
 	}
 
@@ -345,11 +356,48 @@ public final class EnhancedSkyRenderer implements AutoCloseable {
 		return ARGB.color(a, (int) (r * 255.0f), (int) (g * 255.0f), (int) (b * 255.0f));
 	}
 
+	private static void emitSoftCloudPatch(
+		BufferBuilder builder,
+		Vector3f center,
+		Matrix3f rot,
+		float halfW,
+		float halfH,
+		int centerColor,
+		int edgeZeroColor
+	) {
+		Vector3f p0 = new Vector3f(halfW, -halfH, 0.0f).mul(rot).add(center);
+		Vector3f p1 = new Vector3f(halfW, halfH, 0.0f).mul(rot).add(center);
+		Vector3f p2 = new Vector3f(-halfW, halfH, 0.0f).mul(rot).add(center);
+		Vector3f p3 = new Vector3f(-halfW, -halfH, 0.0f).mul(rot).add(center);
+
+		// 4 quadrants fading smoothly from centerColor at (0,0) to alpha=0 along the entire perimeter
+		builder.addVertex(center).setColor(centerColor);
+		builder.addVertex(center).setColor(centerColor);
+		builder.addVertex(p1).setColor(edgeZeroColor);
+		builder.addVertex(p0).setColor(edgeZeroColor);
+
+		builder.addVertex(center).setColor(centerColor);
+		builder.addVertex(center).setColor(centerColor);
+		builder.addVertex(p2).setColor(edgeZeroColor);
+		builder.addVertex(p1).setColor(edgeZeroColor);
+
+		builder.addVertex(center).setColor(centerColor);
+		builder.addVertex(center).setColor(centerColor);
+		builder.addVertex(p3).setColor(edgeZeroColor);
+		builder.addVertex(p2).setColor(edgeZeroColor);
+
+		builder.addVertex(center).setColor(centerColor);
+		builder.addVertex(center).setColor(centerColor);
+		builder.addVertex(p0).setColor(edgeZeroColor);
+		builder.addVertex(p3).setColor(edgeZeroColor);
+	}
+
 	private GpuBuffer buildMilkyWay(SkyConfig config) {
-		int broadCloudQuads = 1200;
-		int knotCloudQuads = 950;
+		int broadCloudPatches = 1400;
+		int knotCloudPatches = 950;
 		int dustStars = config.milkyWayDustStars;
-		int totalQuads = broadCloudQuads + knotCloudQuads + dustStars;
+		// Each soft cloud patch uses 4 quads (fading to alpha=0 at edges); dust stars stay crisp 1-quad pixel art
+		int totalQuads = (broadCloudPatches + knotCloudPatches) * 4 + dustStars;
 
 		float tiltRad = config.milkyWayTiltDegrees * Mth.DEG_TO_RAD;
 		Matrix3f galacticTilt = new Matrix3f().rotationZ(tiltRad).rotateY(0.52f);
@@ -362,58 +410,69 @@ public final class EnhancedSkyRenderer implements AutoCloseable {
 			totalQuads * 4 * DefaultVertexFormat.POSITION_COLOR.getVertexSize()
 		)) {
 			BufferBuilder builder = new BufferBuilder(byteBuffer, PrimitiveTopology.QUADS, DefaultVertexFormat.POSITION_COLOR);
-			int emitted = 0;
+			int emittedQuads = 0;
 
-			for (int i = 0; i < broadCloudQuads; i++) {
+			// 1. Broad soft overlapping galactic mist patches (feathered to alpha=0 at edges, no hard square seams)
+			for (int i = 0; i < broadCloudPatches; i++) {
 				float lon = random.nextFloat() * Mth.TWO_PI;
 				float coreStrength = galacticCoreStrength(lon);
-				float spreadWidth = 0.24f + 0.14f * coreStrength;
+				float spreadWidth = 0.25f + 0.14f * coreStrength;
 				float latOffset = ((random.nextFloat() + random.nextFloat() + random.nextFloat()) / 3.0f - 0.5f) * 2.0f * spreadWidth;
 				float lat = galacticPlaneCenterLat(lon) + latOffset;
 
 				float density = galacticCloudDensity(lon, lat, latOffset, spreadWidth, coreStrength);
-				if (density < 0.08f) {
+				if (density < 0.07f) {
 					continue;
 				}
 
 				Vector3f pos = spherePoint(lon, lat, MILKY_WAY_RADIUS, galacticTilt);
 				Vector3f dir = new Vector3f(pos).normalize();
 				Vector3f refUp = Math.abs(dir.y) > 0.97f ? fallbackUp : up;
-				Matrix3f rot = new Matrix3f().rotateTowards(new Vector3f(pos).negate(), refUp);
+				float roll = (float) (random.nextDouble() * Math.PI * 2.0);
+				Matrix3f rot = new Matrix3f().rotateTowards(new Vector3f(pos).negate(), refUp).rotateZ(roll);
 
-				float size = 1.65f + random.nextInt(3) * 0.65f;
-				float alpha = density * (0.11f + 0.06f * random.nextFloat());
-				int color = milkyWayCloudColor(coreStrength, density, alpha, false);
-				emitStarQuad(builder, pos, rot, size, size, color);
-				emitted++;
+				float baseSize = 3.2f + random.nextFloat() * 2.4f;
+				float halfW = baseSize * (1.15f + random.nextFloat() * 0.35f);
+				float halfH = baseSize * (0.78f + random.nextFloat() * 0.25f);
+				float alpha = density * (0.14f + 0.07f * random.nextFloat());
+				int centerColor = milkyWayCloudColor(coreStrength, density, alpha, false);
+				int edgeZero = ARGB.color(0, ARGB.red(centerColor), ARGB.green(centerColor), ARGB.blue(centerColor));
+				emitSoftCloudPatch(builder, pos, rot, halfW, halfH, centerColor, edgeZero);
+				emittedQuads += 4;
 			}
 
-			for (int i = 0; i < knotCloudQuads; i++) {
+			// 2. Mid-scale luminous star-cloud knots framing both sides of the Great Rift
+			for (int i = 0; i < knotCloudPatches; i++) {
 				float lon = random.nextFloat() * Mth.TWO_PI;
 				float coreStrength = galacticCoreStrength(lon);
-				float spreadWidth = 0.14f + 0.09f * coreStrength;
+				float spreadWidth = 0.15f + 0.09f * coreStrength;
 				float side = random.nextBoolean() ? 1.0f : -1.0f;
-				float distFromCenter = (0.032f + random.nextFloat() * spreadWidth * 0.78f);
+				float distFromCenter = (0.030f + random.nextFloat() * spreadWidth * 0.78f);
 				float latOffset = side * distFromCenter;
 				float lat = galacticPlaneCenterLat(lon) + latOffset;
 
 				float density = galacticCloudDensity(lon, lat, latOffset, spreadWidth, coreStrength);
-				if (density < 0.14f) {
+				if (density < 0.13f) {
 					continue;
 				}
 
 				Vector3f pos = spherePoint(lon, lat, MILKY_WAY_RADIUS - 0.35f, galacticTilt);
 				Vector3f dir = new Vector3f(pos).normalize();
 				Vector3f refUp = Math.abs(dir.y) > 0.97f ? fallbackUp : up;
-				Matrix3f rot = new Matrix3f().rotateTowards(new Vector3f(pos).negate(), refUp);
+				float roll = (float) (random.nextDouble() * Math.PI * 2.0);
+				Matrix3f rot = new Matrix3f().rotateTowards(new Vector3f(pos).negate(), refUp).rotateZ(roll);
 
-				float size = 0.62f + random.nextInt(3) * 0.28f;
-				float alpha = density * (0.15f + 0.09f * random.nextFloat());
-				int color = milkyWayCloudColor(coreStrength, density, alpha, true);
-				emitStarQuad(builder, pos, rot, size, size, color);
-				emitted++;
+				float baseSize = 1.45f + random.nextFloat() * 1.15f;
+				float halfW = baseSize * (1.1f + random.nextFloat() * 0.3f);
+				float halfH = baseSize * (0.8f + random.nextFloat() * 0.25f);
+				float alpha = density * (0.19f + 0.10f * random.nextFloat());
+				int centerColor = milkyWayCloudColor(coreStrength, density, alpha, true);
+				int edgeZero = ARGB.color(0, ARGB.red(centerColor), ARGB.green(centerColor), ARGB.blue(centerColor));
+				emitSoftCloudPatch(builder, pos, rot, halfW, halfH, centerColor, edgeZero);
+				emittedQuads += 4;
 			}
 
+			// 3. Crisp Vanilla+ micro-star dust grains shining across the softened galactic clouds
 			for (int i = 0; i < dustStars; i++) {
 				float lon = random.nextFloat() * Mth.TWO_PI;
 				float coreStrength = galacticCoreStrength(lon);
@@ -439,10 +498,10 @@ public final class EnhancedSkyRenderer implements AutoCloseable {
 				int b = (int) Mth.lerp(coreStrength, 250.0f, 248.0f);
 				int color = ARGB.color((int) (alpha * 255.0f), r, g, b);
 				emitStarQuad(builder, pos, rot, size, size, color);
-				emitted++;
+				emittedQuads++;
 			}
 
-			if (emitted == 0) {
+			if (emittedQuads == 0) {
 				milkyWayIndexCount = 0;
 				return null;
 			}
@@ -450,7 +509,7 @@ public final class EnhancedSkyRenderer implements AutoCloseable {
 			try (MeshData mesh = builder.buildOrThrow()) {
 				milkyWayIndexCount = mesh.drawState().indexCount();
 				return RenderSystem.getDevice().createBuffer(
-					() -> "Better Overworld Sky pixel Milky Way",
+					() -> "Better Overworld Sky Milky Way",
 					GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_COPY_DST,
 					mesh.vertexBuffer()
 				);
@@ -619,6 +678,72 @@ public final class EnhancedSkyRenderer implements AutoCloseable {
 		}
 	}
 
+	/**
+	 * Builds a subtle pixel-art 22° ice-crystal lunar ring with faint lateral paraselenes (moon dogs),
+	 * visible only in cold/frozen biomes on clear nights.
+	 */
+	private GpuBuffer buildMoonIceRing() {
+		int ringPixels = 36;
+		int moonDogPixels = 10; // 5 pixels on left + 5 pixels on right
+		int totalQuads = ringPixels + moonDogPixels;
+
+		try (ByteBufferBuilder byteBuffer = ByteBufferBuilder.exactlySized(
+			totalQuads * 4 * DefaultVertexFormat.POSITION_COLOR.getVertexSize()
+		)) {
+			BufferBuilder builder = new BufferBuilder(byteBuffer, PrimitiveTopology.QUADS, DefaultVertexFormat.POSITION_COLOR);
+
+			float ringRadius = 1.0f;
+			float pxHalf = 0.036f;
+
+			// Crisp spaced pixel-art ring segments
+			for (int i = 0; i < ringPixels; i++) {
+				float angle = (float) i / ringPixels * Mth.TWO_PI;
+				float x = Mth.cos(angle) * ringRadius;
+				float z = Mth.sin(angle) * ringRadius;
+
+				// Slightly brighter near left/right (0 and PI) like real hexagonal ice crystal refraction
+				float lateral = Math.abs(Mth.cos(angle));
+				int alpha = (int) (42 + 48 * lateral * lateral);
+				int color = ARGB.color(alpha, 185, 225, 255);
+
+				builder.addVertex(x - pxHalf, 0.0f, z - pxHalf).setColor(color);
+				builder.addVertex(x + pxHalf, 0.0f, z - pxHalf).setColor(color);
+				builder.addVertex(x + pxHalf, 0.0f, z + pxHalf).setColor(color);
+				builder.addVertex(x - pxHalf, 0.0f, z + pxHalf).setColor(color);
+			}
+
+			// Subtle pixel-art paraselenes (moon dogs) on left (-X) and right (+X) edges of the 22° ring
+			float[] sideSigns = {-1.0f, 1.0f};
+			float dogPx = 0.048f;
+			int dogCore = ARGB.color(130, 215, 240, 255);
+			int dogArm = ARGB.color(68, 175, 220, 255);
+			for (float sign : sideSigns) {
+				float cx = sign * ringRadius;
+				emitHorizontalPixel(builder, cx, 0.0f, dogPx, dogCore);
+				emitHorizontalPixel(builder, cx + sign * dogPx * 2.0f, 0.0f, dogPx * 0.85f, dogArm);
+				emitHorizontalPixel(builder, cx - sign * dogPx * 2.0f, 0.0f, dogPx * 0.85f, dogArm);
+				emitHorizontalPixel(builder, cx, dogPx * 2.0f, dogPx * 0.85f, dogArm);
+				emitHorizontalPixel(builder, cx, -dogPx * 2.0f, dogPx * 0.85f, dogArm);
+			}
+
+			try (MeshData mesh = builder.buildOrThrow()) {
+				moonIceRingIndexCount = mesh.drawState().indexCount();
+				return RenderSystem.getDevice().createBuffer(
+					() -> "Better Overworld Sky lunar ice ring",
+					GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_COPY_DST,
+					mesh.vertexBuffer()
+				);
+			}
+		}
+	}
+
+	private static void emitHorizontalPixel(BufferBuilder builder, float cx, float cz, float half, int argb) {
+		builder.addVertex(cx - half, 0.0f, cz - half).setColor(argb);
+		builder.addVertex(cx + half, 0.0f, cz - half).setColor(argb);
+		builder.addVertex(cx + half, 0.0f, cz + half).setColor(argb);
+		builder.addVertex(cx - half, 0.0f, cz + half).setColor(argb);
+	}
+
 	public void renderLunarHalo(RenderPass renderPass, MoonPhase moonPhase, float rainBrightness, PoseStack poseStack) {
 		SkyConfig config = SkyConfig.get();
 		if (!config.enabled || !config.enableLunarHalo || config.lunarHaloOpacity <= 0.005f) {
@@ -631,12 +756,12 @@ public final class EnhancedSkyRenderer implements AutoCloseable {
 
 		float phaseDistanceFromFull = Math.min(moonPhase.index(), 8 - moonPhase.index()) / 4.0f;
 		float phaseFactor = Mth.lerp(phaseDistanceFromFull, 1.0f, 0.16f);
-		float alpha = config.lunarHaloOpacity * phaseFactor * rainBrightness;
+		float alpha = config.lunarHaloOpacity * biomeState.haloOpacityMult * phaseFactor * rainBrightness;
 		if (alpha <= 0.005f) {
 			return;
 		}
 
-		float haloSize = 20.0f * config.lunarHaloScale;
+		float haloSize = 20.0f * config.lunarHaloScale * biomeState.haloScaleMult;
 
 		Matrix4fStack mvStack = RenderSystem.getModelViewStack();
 		mvStack.pushMatrix();
@@ -646,7 +771,7 @@ public final class EnhancedSkyRenderer implements AutoCloseable {
 
 		GpuBufferSlice dynamicSlice = RenderSystem.getDynamicUniforms().writeTransform(
 			new Matrix4f(mvStack),
-			new Vector4f(alpha, alpha, alpha, alpha)
+			new Vector4f(alpha * biomeState.haloR, alpha * biomeState.haloG, alpha * biomeState.haloB, alpha)
 		);
 
 		GpuBuffer indexBuffer = quadIndices.getBuffer(lunarHaloIndexCount);
@@ -660,6 +785,35 @@ public final class EnhancedSkyRenderer implements AutoCloseable {
 		renderPass.popDebugGroup();
 
 		mvStack.popMatrix();
+
+		// 22° pixel-art ice-crystal lunar ring in cold/frozen biomes
+		if (config.enableColdMoonIceRing && biomeState.iceHaloFactor > 0.01f && moonIceRingBuffer != null && moonIceRingIndexCount > 0) {
+			float iceAlpha = Mth.clamp(biomeState.iceHaloFactor * phaseFactor * rainBrightness * 0.55f, 0.0f, 0.75f);
+			if (iceAlpha > 0.008f) {
+				float iceRingRadius = 20.0f * 1.48f;
+				mvStack.pushMatrix();
+				mvStack.mul(poseStack.last().pose());
+				mvStack.translate(0.0f, 100.6f, 0.0f);
+				mvStack.scale(iceRingRadius, 1.0f, iceRingRadius);
+
+				GpuBufferSlice iceSlice = RenderSystem.getDynamicUniforms().writeTransform(
+					new Matrix4f(mvStack),
+					new Vector4f(iceAlpha, iceAlpha, iceAlpha, iceAlpha)
+				);
+
+				GpuBuffer iceIndexBuffer = quadIndices.getBuffer(moonIceRingIndexCount);
+				renderPass.pushDebugGroup(() -> "Better Overworld Sky lunar ice ring");
+				renderPass.setPipeline(RenderSystem.getCompiledPipeline(SkyPipelines.SKY_ADDITIVE_QUADS));
+				RenderSystem.bindDefaultUniforms(renderPass);
+				renderPass.setUniform("DynamicTransforms", iceSlice);
+				renderPass.setVertexBuffer(0, moonIceRingBuffer.slice());
+				renderPass.setIndexBuffer(iceIndexBuffer, quadIndices.type());
+				renderPass.drawIndexed(moonIceRingIndexCount, 1, 0, 0, 0);
+				renderPass.popDebugGroup();
+
+				mvStack.popMatrix();
+			}
+		}
 	}
 
 	public boolean renderNightSky(RenderPass renderPass, float starBrightness, PoseStack starPoseStack) {
@@ -670,10 +824,11 @@ public final class EnhancedSkyRenderer implements AutoCloseable {
 		ensureUpToDate(config);
 
 		float nightFactor = Mth.clamp(starBrightness * 2.0f, 0.0f, 1.0f);
-		float boostedBrightness = Mth.clamp(starBrightness * config.starBrightnessMultiplier, 0.0f, 1.8f);
+		float boostedBrightness = Mth.clamp(starBrightness * config.starBrightnessMultiplier * biomeState.starBrightness, 0.0f, 2.0f);
 
 		if (config.enableMilkyWay && milkyWayBuffer != null && milkyWayIndexCount > 0 && config.milkyWayOpacity > 0.005f) {
-			renderMilkyWay(renderPass, nightFactor * config.milkyWayOpacity, starPoseStack, config);
+			float mwOpacity = Mth.clamp(nightFactor * config.milkyWayOpacity * biomeState.milkyWayMult, 0.0f, 1.15f);
+			renderMilkyWay(renderPass, mwOpacity, starPoseStack, config);
 		}
 
 		boolean renderedCustomStars = false;
@@ -685,11 +840,12 @@ public final class EnhancedSkyRenderer implements AutoCloseable {
 		planets.render(renderPass, quadIndices, currentSunAngleRad, nightFactor, currentRainBrightness, currentMcDays, config);
 
 		if (config.enableNorthStar && northStarBuffer != null && northStarIndexCount > 0) {
-			renderNorthStar(renderPass, Mth.clamp(nightFactor * 0.95f * config.starBrightnessMultiplier, 0.0f, 1.6f), config);
+			float polarisBright = Mth.clamp(nightFactor * 0.95f * config.starBrightnessMultiplier * biomeState.starBrightness, 0.0f, 1.7f);
+			renderNorthStar(renderPass, polarisBright, config);
 		}
 
-		shootingStars.render(renderPass, quadIndices, currentTimeSeconds, nightFactor, config);
-		auroras.render(renderPass, quadIndices, currentTimeSeconds, nightFactor, inColdBiome, config);
+		shootingStars.render(renderPass, quadIndices, currentTimeSeconds, nightFactor, biomeState.shootingStarFreqMult, config);
+		auroras.render(renderPass, quadIndices, currentTimeSeconds, nightFactor, biomeState, config);
 
 		return renderedCustomStars;
 	}
@@ -717,7 +873,7 @@ public final class EnhancedSkyRenderer implements AutoCloseable {
 
 		GpuBufferSlice dynamicSlice = RenderSystem.getDynamicUniforms().writeTransform(
 			new Matrix4f(mvStack),
-			new Vector4f(opacity, opacity, opacity, opacity)
+			new Vector4f(opacity * biomeState.mwR, opacity * biomeState.mwG, opacity * biomeState.mwB, opacity)
 		);
 
 		GpuBuffer indexBuffer = quadIndices.getBuffer(milkyWayIndexCount);
@@ -745,7 +901,7 @@ public final class EnhancedSkyRenderer implements AutoCloseable {
 		RenderSystem.bindDefaultUniforms(renderPass);
 
 		float speed = config.twinkleSpeed;
-		float amp = config.twinkleAmplitude;
+		float amp = Mth.clamp(config.twinkleAmplitude * biomeState.twinkleMult, 0.0f, 0.85f);
 		boolean doTwinkle = config.enableTwinkle && amp > 0.001f;
 
 		for (int l = 0; l < DEPTH_LAYERS; l++) {
@@ -767,7 +923,7 @@ public final class EnhancedSkyRenderer implements AutoCloseable {
 			if (!doTwinkle) {
 				GpuBufferSlice dynamicSlice = RenderSystem.getDynamicUniforms().writeTransform(
 					layerMatrix,
-					new Vector4f(brightness, brightness, brightness, brightness)
+					new Vector4f(brightness * biomeState.starR, brightness * biomeState.starG, brightness * biomeState.starB, brightness)
 				);
 				renderPass.setUniform("DynamicTransforms", dynamicSlice);
 				renderPass.drawIndexed(totalIndices, 1, 0, 0, 0);
@@ -786,11 +942,11 @@ public final class EnhancedSkyRenderer implements AutoCloseable {
 						+ 0.16f * Mth.cos((float) (t * TWINKLE_F3[idx] + TWINKLE_P3[idx]));
 
 					float shaped = wave * (0.75f + 0.25f * Math.abs(wave));
-					float mod = Mth.clamp(brightness * (1.0f + shaped * amp), 0.08f, 1.9f);
+					float mod = Mth.clamp(brightness * (1.0f + shaped * amp), 0.08f, 2.0f);
 
 					GpuBufferSlice dynamicSlice = RenderSystem.getDynamicUniforms().writeTransform(
 						layerMatrix,
-						new Vector4f(mod, mod, mod, mod)
+						new Vector4f(mod * biomeState.starR, mod * biomeState.starG, mod * biomeState.starB, mod)
 					);
 					renderPass.setUniform("DynamicTransforms", dynamicSlice);
 					renderPass.drawIndexed(count, 1, bucketIndexOffset[l][b], 0, 0);
