@@ -32,6 +32,15 @@ public final class ShootingStarSystem implements AutoCloseable {
 	private double lastTimeSeconds = -1.0;
 	private float spawnCooldownSeconds = 6.0f;
 
+	// Scratch math objects for zero per-frame allocations
+	private final Vector3f scratchPos = new Vector3f();
+	private final Vector3f scratchTangent = new Vector3f();
+	private final Vector3f scratchNormal = new Vector3f();
+	private final Vector3f scratchRight = new Vector3f();
+	private final Matrix4f scratchBasis = new Matrix4f();
+	private final Matrix4f scratchMatrix = new Matrix4f();
+	private final Vector4f scratchColor = new Vector4f();
+
 	public ShootingStarSystem() {
 		for (int i = 0; i < MAX_POOL; i++) {
 			pool[i] = new Meteor();
@@ -121,16 +130,8 @@ public final class ShootingStarSystem implements AutoCloseable {
 		GpuBuffer indexBuffer = quadIndices.getBuffer(12);
 
 		renderPass.pushDebugGroup(() -> "Better Overworld Sky shooting stars");
-		renderPass.setPipeline(RenderSystem.getCompiledPipeline(SkyPipelines.SKY_ADDITIVE_QUADS));
-		RenderSystem.bindDefaultUniforms(renderPass);
 		renderPass.setVertexBuffer(0, streakBuffer.slice());
 		renderPass.setIndexBuffer(indexBuffer, quadIndices.type());
-
-		Vector3f pos = new Vector3f();
-		Vector3f tangent = new Vector3f();
-		Vector3f normal = new Vector3f();
-		Vector3f right = new Vector3f();
-		Matrix4f basis = new Matrix4f();
 
 		for (int i = 0; i < MAX_POOL; i++) {
 			Meteor m = pool[i];
@@ -145,28 +146,27 @@ public final class ShootingStarSystem implements AutoCloseable {
 				continue;
 			}
 
-			pos.set(m.startDir).lerp(m.endDir, t).normalize(SKY_RADIUS);
-			tangent.set(m.endDir).sub(m.startDir).normalize();
-			normal.set(pos).negate().normalize();
-			right.set(tangent).cross(normal).normalize();
-			tangent.set(normal).cross(right).normalize();
+			scratchPos.set(m.startDir).lerp(m.endDir, t).normalize(SKY_RADIUS);
+			scratchTangent.set(m.endDir).sub(m.startDir).normalize();
+			scratchNormal.set(scratchPos).negate().normalize();
+			scratchRight.set(scratchTangent).cross(scratchNormal).normalize();
+			scratchTangent.set(scratchNormal).cross(scratchRight).normalize();
 
 			float streakLength = m.length * (0.45f + 0.55f * Mth.sin(t * Mth.PI));
 
-			basis.identity();
-			basis.m00(right.x).m01(right.y).m02(right.z);
-			basis.m10(normal.x).m11(normal.y).m12(normal.z);
-			basis.m20(tangent.x).m21(tangent.y).m22(tangent.z);
-			basis.m30(pos.x).m31(pos.y).m32(pos.z);
-			basis.scale(1.0f, 1.0f, streakLength);
+			scratchBasis.identity();
+			scratchBasis.m00(scratchRight.x).m01(scratchRight.y).m02(scratchRight.z);
+			scratchBasis.m10(scratchNormal.x).m11(scratchNormal.y).m12(scratchNormal.z);
+			scratchBasis.m20(scratchTangent.x).m21(scratchTangent.y).m22(scratchTangent.z);
+			scratchBasis.m30(scratchPos.x).m31(scratchPos.y).m32(scratchPos.z);
+			scratchBasis.scale(1.0f, 1.0f, streakLength);
 
 			mvStack.pushMatrix();
-			mvStack.mul(basis);
+			mvStack.mul(scratchBasis);
 
-			GpuBufferSlice dynamicSlice = RenderSystem.getDynamicUniforms().writeTransform(
-				new Matrix4f(mvStack),
-				new Vector4f(m.r * alpha, m.g * alpha, m.b * alpha, alpha)
-			);
+			scratchMatrix.set(mvStack);
+			scratchColor.set(m.r * alpha, m.g * alpha, m.b * alpha, alpha);
+			GpuBufferSlice dynamicSlice = RenderSystem.getDynamicUniforms().writeTransform(scratchMatrix, scratchColor);
 			renderPass.setUniform("DynamicTransforms", dynamicSlice);
 			renderPass.drawIndexed(12, 1, 0, 0, 0);
 

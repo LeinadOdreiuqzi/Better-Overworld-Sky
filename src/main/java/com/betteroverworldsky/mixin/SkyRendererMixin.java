@@ -27,6 +27,21 @@ public abstract class SkyRendererMixin {
 	private EnhancedSkyRenderer bos$renderer;
 
 	@Unique
+	private int bos$lastBiomeX = Integer.MIN_VALUE;
+
+	@Unique
+	private int bos$lastBiomeY = Integer.MIN_VALUE;
+
+	@Unique
+	private int bos$lastBiomeZ = Integer.MIN_VALUE;
+
+	@Unique
+	private long bos$lastBiomeConfigVersion = -1L;
+
+	@Unique
+	private BiomeSkyProfile.Category bos$cachedCategory = BiomeSkyProfile.Category.STANDARD;
+
+	@Unique
 	private EnhancedSkyRenderer bos$getOrCreateRenderer() {
 		if (this.bos$renderer == null) {
 			this.bos$renderer = new EnhancedSkyRenderer();
@@ -48,15 +63,31 @@ public abstract class SkyRendererMixin {
 		double timeSeconds = (level.getGameTime() + partialTick) * 0.05;
 		double mcDays = PlanetSystem.getWorldDays(level, partialTick);
 		BlockPos pos = camera.blockPosition();
-		Holder<Biome> biomeHolder = level.getBiome(pos);
 		SkyConfig config = SkyConfig.get();
-		BiomeSkyProfile.Category category = BiomeSkyProfile.classify(biomeHolder, pos, level.getSeaLevel(), config);
+		long cfgVer = SkyConfig.getVersion();
+
+		// Cache 3D biome lookup until camera moves >= 2 blocks or config changes
+		int dx = pos.getX() - this.bos$lastBiomeX;
+		int dy = pos.getY() - this.bos$lastBiomeY;
+		int dz = pos.getZ() - this.bos$lastBiomeZ;
+		if (cfgVer != this.bos$lastBiomeConfigVersion
+			|| this.bos$lastBiomeX == Integer.MIN_VALUE
+			|| (dx * dx + dy * dy + dz * dz) >= 4
+		) {
+			Holder<Biome> biomeHolder = level.getBiome(pos);
+			this.bos$cachedCategory = BiomeSkyProfile.classify(biomeHolder, pos, level.getSeaLevel(), config);
+			this.bos$lastBiomeX = pos.getX();
+			this.bos$lastBiomeY = pos.getY();
+			this.bos$lastBiomeZ = pos.getZ();
+			this.bos$lastBiomeConfigVersion = cfgVer;
+		}
+
 		bos$getOrCreateRenderer().updateEnvironmentState(
 			timeSeconds,
 			mcDays,
 			renderState.sunAngle,
 			renderState.rainBrightness,
-			category,
+			this.bos$cachedCategory,
 			camera.position().y,
 			camera.yRot(),
 			camera.xRot(),

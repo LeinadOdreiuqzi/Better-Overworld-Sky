@@ -100,6 +100,14 @@ public final class PlanetSystem implements AutoCloseable {
 	private final GpuBuffer pixelStarBuffer;
 	private final int pixelStarIndexCount;
 
+	// Cached ephemerides (~1s refresh) and scratch objects for zero per-frame GC
+	private final PlanetEphemeris[] cachedEphemerides = new PlanetEphemeris[Planet.values().length];
+	private double lastCachedMcDays = Double.NaN;
+	private double lastCachedYearDays = Double.NaN;
+	private final PoseStack scratchPose = new PoseStack();
+	private final Matrix4f scratchMatrix = new Matrix4f();
+	private final Vector4f scratchColor = new Vector4f();
+
 	public PlanetSystem() {
 		int quadCount = 9;
 		try (ByteBufferBuilder byteBuffer = ByteBufferBuilder.exactlySized(
@@ -198,6 +206,10 @@ public final class PlanetSystem implements AutoCloseable {
 		return list;
 	}
 
+	/**
+	 * Renders all visible naked-eye planets along Minecraft's ecliptic plane.
+	 * Expects SkyPipelines.SKY_ADDITIVE_QUADS and default uniforms to already be bound on renderPass.
+	 */
 	public void render(
 		RenderPass renderPass,
 		RenderSystem.AutoStorageIndexBuffer quadIndices,
@@ -211,22 +223,31 @@ public final class PlanetSystem implements AutoCloseable {
 			return;
 		}
 
+		// Recalculate planet orbits only when time changes by >= ~1 second or year length changes
+		if (Double.isNaN(lastCachedMcDays)
+			|| Math.abs(mcDays - lastCachedMcDays) >= 0.0008
+			|| config.astronomicalYearDays != lastCachedYearDays
+		) {
+			Planet[] all = Planet.values();
+			for (int i = 0; i < all.length; i++) {
+				cachedEphemerides[i] = computeEphemeris(all[i], mcDays, config.astronomicalYearDays);
+			}
+			lastCachedMcDays = mcDays;
+			lastCachedYearDays = config.astronomicalYearDays;
+		}
+
 		Matrix4fStack mvStack = RenderSystem.getModelViewStack();
 		GpuBuffer indexBuffer = quadIndices.getBuffer(pixelStarIndexCount);
 
 		renderPass.pushDebugGroup(() -> "Better Overworld Sky planets");
-		renderPass.setPipeline(RenderSystem.getCompiledPipeline(SkyPipelines.SKY_ADDITIVE_QUADS));
-		RenderSystem.bindDefaultUniforms(renderPass);
 		renderPass.setVertexBuffer(0, pixelStarBuffer.slice());
 		renderPass.setIndexBuffer(indexBuffer, quadIndices.type());
 
-		PoseStack poseStack = new PoseStack();
-
-		for (Planet planet : Planet.values()) {
-			PlanetEphemeris eph = computeEphemeris(planet, mcDays, config.astronomicalYearDays);
-			if (!eph.visibleAtNight()) {
+		for (PlanetEphemeris eph : cachedEphemerides) {
+			if (eph == null || !eph.visibleAtNight()) {
 				continue;
 			}
+			Planet planet = eph.planet();
 
 			float glareFade = Mth.clamp((Math.abs(eph.elongationRad()) - 0.18f) / 0.25f, 0.0f, 1.0f);
 			float twilightBoost = (planet == Planet.VENUS || planet == Planet.JUPITER)
@@ -238,26 +259,25 @@ public final class PlanetSystem implements AutoCloseable {
 				continue;
 			}
 
-			poseStack.pushPose();
-			poseStack.rotateDegrees(Axis.YP, -90.0f);
-			poseStack.rotate(Axis.XP, sunAngleRad + eph.elongationRad());
-			poseStack.rotate(Axis.ZP, eph.latitudeRad());
+			scratchPose.pushPose();
+			scratchPose.rotateDegrees(Axis.YP, -90.0f);
+			scratchPose.rotate(Axis.XP, sunAngleRad + eph.elongationRad());
+			scratchPose.rotate(Axis.ZP, eph.latitudeRad());
 
 			mvStack.pushMatrix();
-			mvStack.mul(poseStack.last().pose());
+			mvStack.mul(scratchPose.last().pose());
 			mvStack.translate(0.0f, PLANET_RADIUS, 0.0f);
 			float size = planet.baseSize * config.planetSizeScale;
 			mvStack.scale(size, 1.0f, size);
 
-			GpuBufferSlice dynamicSlice = RenderSystem.getDynamicUniforms().writeTransform(
-				new Matrix4f(mvStack),
-				new Vector4f(planet.r * alpha, planet.g * alpha, planet.b * alpha, alpha)
-			);
+			scratchMatrix.set(mvStack);
+			scratchColor.set(planet.r * alpha, planet.g * alpha, planet.b * alpha, alpha);
+			GpuBufferSlice dynamicSlice = RenderSystem.getDynamicUniforms().writeTransform(scratchMatrix, scratchColor);
 			renderPass.setUniform("DynamicTransforms", dynamicSlice);
 			renderPass.drawIndexed(pixelStarIndexCount, 1, 0, 0, 0);
 
 			mvStack.popMatrix();
-			poseStack.popPose();
+			scratchPose.popPose();
 		}
 
 		renderPass.popDebugGroup();

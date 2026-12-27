@@ -29,6 +29,9 @@ public final class AuroraSystem implements AutoCloseable {
 	private float smoothedPresence = 0.0f;
 	private double lastTimeSeconds = -1.0;
 
+	private final Matrix4f scratchMatrix = new Matrix4f();
+	private final Vector4f scratchColor = new Vector4f();
+
 	public AuroraSystem() {
 		ribbonBuffers[0] = buildRibbon(0, 92.0f, 34.0f, 24.0f, 1.35f, 0.0f);
 		ribbonBuffers[1] = buildRibbon(1, 88.0f, 40.0f, 20.0f, 1.10f, 1.9f);
@@ -148,8 +151,6 @@ public final class AuroraSystem implements AutoCloseable {
 
 		Matrix4fStack mvStack = RenderSystem.getModelViewStack();
 		renderPass.pushDebugGroup(() -> "Better Overworld Sky auroras");
-		renderPass.setPipeline(RenderSystem.getCompiledPipeline(SkyPipelines.SKY_ADDITIVE_QUADS));
-		RenderSystem.bindDefaultUniforms(renderPass);
 
 		for (int i = 0; i < RIBBON_COUNT; i++) {
 			float phase = (float) (timeSeconds * (0.12 + i * 0.04) + i * 2.1);
@@ -166,10 +167,9 @@ public final class AuroraSystem implements AutoCloseable {
 			mvStack.rotateY(yawDrift);
 			mvStack.scale(1.0f, verticalBreath, 1.0f);
 
-			GpuBufferSlice dynamicSlice = RenderSystem.getDynamicUniforms().writeTransform(
-				new Matrix4f(mvStack),
-				new Vector4f(alpha * biome.auroraR, alpha * biome.auroraG, alpha * biome.auroraB, alpha)
-			);
+			scratchMatrix.set(mvStack);
+			scratchColor.set(alpha * biome.auroraR, alpha * biome.auroraG, alpha * biome.auroraB, alpha);
+			GpuBufferSlice dynamicSlice = RenderSystem.getDynamicUniforms().writeTransform(scratchMatrix, scratchColor);
 
 			GpuBuffer indexBuffer = quadIndices.getBuffer(ribbonIndexCounts[i]);
 			renderPass.setUniform("DynamicTransforms", dynamicSlice);
