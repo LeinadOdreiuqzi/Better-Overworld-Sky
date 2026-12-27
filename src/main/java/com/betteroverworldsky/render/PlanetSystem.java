@@ -31,7 +31,7 @@ import java.util.List;
  * Jupiter, and Saturn — rendering each as a crisp Vanilla+ pixel-art star that shines steadily.
  */
 public final class PlanetSystem implements AutoCloseable {
-	public static final double MC_YEAR_DAYS = 96.0; // 12 full 8-day Minecraft lunar cycles
+	public static final double DEFAULT_MC_YEAR_DAYS = 48.0; // 6 full 8-day Minecraft lunar cycles
 	private static final float PLANET_RADIUS = 94.0f;
 
 	public enum Planet {
@@ -151,8 +151,8 @@ public final class PlanetSystem implements AutoCloseable {
 			.orElse((level.getGameTime() + partialTick) / 24000.0);
 	}
 
-	public static PlanetEphemeris computeEphemeris(Planet planet, double mcDays) {
-		double years = mcDays / MC_YEAR_DAYS;
+	public static PlanetEphemeris computeEphemeris(Planet planet, double mcDays, double yearDays) {
+		double years = mcDays / Math.max(8.0, yearDays);
 		double earthAngle = years * Mth.TWO_PI;
 		double planetAngle = planet.epochPhaseRad + (years / planet.periodYears) * Mth.TWO_PI;
 
@@ -190,10 +190,10 @@ public final class PlanetSystem implements AutoCloseable {
 		return new PlanetEphemeris(planet, elongation, lat, brightness, visible);
 	}
 
-	public static List<PlanetEphemeris> computeAllEphemerides(double mcDays) {
+	public static List<PlanetEphemeris> computeAllEphemerides(double mcDays, double yearDays) {
 		List<PlanetEphemeris> list = new ArrayList<>(Planet.values().length);
 		for (Planet p : Planet.values()) {
-			list.add(computeEphemeris(p, mcDays));
+			list.add(computeEphemeris(p, mcDays, yearDays));
 		}
 		return list;
 	}
@@ -223,7 +223,7 @@ public final class PlanetSystem implements AutoCloseable {
 		PoseStack poseStack = new PoseStack();
 
 		for (Planet planet : Planet.values()) {
-			PlanetEphemeris eph = computeEphemeris(planet, mcDays);
+			PlanetEphemeris eph = computeEphemeris(planet, mcDays, config.astronomicalYearDays);
 			if (!eph.visibleAtNight()) {
 				continue;
 			}

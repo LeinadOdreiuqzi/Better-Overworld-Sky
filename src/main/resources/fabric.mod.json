@@ -7,6 +7,7 @@
 	"authors": [
 		"LeinadOdreiuqzi"
 	],
+	"icon": "assets/better_overworld_sky/icon.png",
 	"license": "MIT",
 	"environment": "client",
 	"entrypoints": {

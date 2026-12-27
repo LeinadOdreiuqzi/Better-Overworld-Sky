@@ -48,6 +48,7 @@ public final class SkyConfig {
 
 	// Naked-eye Planets & Astronomical Calendar (synced to MC clock)
 	public boolean enablePlanets = true;
+	public double astronomicalYearDays = 48.0;
 	public float planetBrightness = 1.15f;
 	public float planetSizeScale = 1.0f;
 
@@ -140,6 +141,7 @@ public final class SkyConfig {
 		northStarSize = clampFloat(northStarSize, 0.15f, 1.2f);
 		northStarElevationDegrees = clampFloat(northStarElevationDegrees, 5.0f, 80.0f);
 
+		astronomicalYearDays = clampDouble(astronomicalYearDays, 8.0, 365.0);
 		planetBrightness = clampFloat(planetBrightness, 0.2f, 2.5f);
 		planetSizeScale = clampFloat(planetSizeScale, 0.5f, 2.5f);
 
@@ -165,6 +167,13 @@ public final class SkyConfig {
 
 	private static float clampFloat(float value, float min, float max) {
 		if (Float.isNaN(value) || Float.isInfinite(value)) {
+			return min;
+		}
+		return Math.max(min, Math.min(max, value));
+	}
+
+	private static double clampDouble(double value, double min, double max) {
+		if (Double.isNaN(value) || Double.isInfinite(value)) {
 			return min;
 		}
 		return Math.max(min, Math.min(max, value));

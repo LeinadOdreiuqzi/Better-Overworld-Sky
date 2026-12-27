@@ -72,15 +72,16 @@ public final class BetterOverworldSkyClient implements ClientModInitializer {
 					return 0;
 				}
 				double mcDays = PlanetSystem.getWorldDays(mc.level, 0.0f);
-				int year = (int) (mcDays / PlanetSystem.MC_YEAR_DAYS) + 1;
-				int dayOfYear = (int) (mcDays % PlanetSystem.MC_YEAR_DAYS) + 1;
+				SkyConfig cfg = SkyConfig.get();
+				double yearDays = cfg.astronomicalYearDays;
+				int year = (int) (mcDays / yearDays) + 1;
+				int dayOfYear = (int) (mcDays % yearDays) + 1;
 
 				ctx.getSource().sendFeedback(Component.literal(
-					"[Better Overworld Sky] Calendar: Year " + year + ", Day " + dayOfYear + "/" + (int) PlanetSystem.MC_YEAR_DAYS
+					"[Better Overworld Sky] Calendar: Year " + year + ", Day " + dayOfYear + "/" + (int) Math.round(yearDays)
 				));
 
 				if (mc.player != null) {
-					SkyConfig cfg = SkyConfig.get();
 					BlockPos pos = mc.player.blockPosition();
 					BiomeSkyProfile.Category category = BiomeSkyProfile.classify(mc.level.getBiome(pos), pos, mc.level.getSeaLevel(), cfg);
 					float altBonus = BiomeSkyProfile.computeAltitudeFactor(mc.player.getY(), cfg);
@@ -92,7 +93,7 @@ public final class BetterOverworldSkyClient implements ClientModInitializer {
 					)));
 				}
 
-				List<PlanetSystem.PlanetEphemeris> list = PlanetSystem.computeAllEphemerides(mcDays);
+				List<PlanetSystem.PlanetEphemeris> list = PlanetSystem.computeAllEphemerides(mcDays, yearDays);
 				for (PlanetSystem.PlanetEphemeris eph : list) {
 					String line = String.format(
 						" - %s: %s (elongation %.0f°, brightness %.0f%%)",
