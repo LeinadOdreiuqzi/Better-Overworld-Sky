@@ -22,7 +22,7 @@ Built natively for Minecraft 26.3's **RenderPearl** graphics API (compatible wit
 ## Requirements
 
 - **Minecraft:** `26.3`
-- **Fabric Loader:** `>= 0.20.0`
+- **Fabric Loader:** `>= 0.19.5`
 - **Fabric API:** `26.3`
 - **Java:** `25`
 - **Environment:** Client-only (no server installation needed)

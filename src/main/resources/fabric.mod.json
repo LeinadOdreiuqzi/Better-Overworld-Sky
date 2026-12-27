@@ -19,7 +19,7 @@
 		"better_overworld_sky.mixins.json"
 	],
 	"depends": {
-		"fabricloader": ">=0.20.0",
+		"fabricloader": ">=0.19.5",
 		"minecraft": "~26.3",
 		"java": ">=25",
 		"fabric-api": "*"
