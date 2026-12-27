@@ -1,0 +1,26 @@
+{
+	"schemaVersion": 1,
+	"id": "noctis",
+	"version": "${version}",
+	"name": "Noctis",
+	"description": "Vanilla+ high-performance night sky enhancement with multi-layer colored twinkling stars, Milky Way band, shooting stars, lunar halo, North Star, and cold-biome auroras.",
+	"authors": [
+		"Noctis"
+	],
+	"license": "MIT",
+	"environment": "client",
+	"entrypoints": {
+		"client": [
+			"com.noctis.sky.NoctisClient"
+		]
+	},
+	"mixins": [
+		"noctis.mixins.json"
+	],
+	"depends": {
+		"fabricloader": ">=0.20.0",
+		"minecraft": "~26.3",
+		"java": ">=25",
+		"fabric-api": "*"
+	}
+}
