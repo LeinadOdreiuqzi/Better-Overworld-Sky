@@ -1,5 +1,6 @@
-package com.noctis.sky.render;
+package com.betteroverworldsky.render;
 
+import com.betteroverworldsky.config.SkyConfig;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
@@ -11,7 +12,6 @@ import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
-import com.noctis.sky.config.NoctisConfig;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.util.ARGB;
 import net.minecraft.util.Mth;
@@ -26,17 +26,15 @@ import java.util.List;
 /**
  * Lightweight heliocentric astronomical calendar & naked-eye planet renderer.
  *
- * Syncs with Minecraft's continuous dayTime (1 astronomical year = 96 MC days = 12 lunar cycles).
+ * Syncs with Minecraft's continuous world clock (1 astronomical year = 96 MC days = 12 lunar cycles).
  * Computes real geocentric ecliptic elongation & apparent brightness for Mercury, Venus, Mars,
- * Jupiter, and Saturn — rendering each as a crisp Vanilla+ pixel-art star that shines steadily
- * (planets barely twinkle compared to stars, just like in the real night sky).
+ * Jupiter, and Saturn — rendering each as a crisp Vanilla+ pixel-art star that shines steadily.
  */
 public final class PlanetSystem implements AutoCloseable {
 	public static final double MC_YEAR_DAYS = 96.0; // 12 full 8-day Minecraft lunar cycles
 	private static final float PLANET_RADIUS = 94.0f;
 
 	public enum Planet {
-		// name, semiMajorAxis (AU), orbitalPeriod (Earth years), initialPhaseRad, inclinationDeg, baseSize, RGB
 		MERCURY("Mercury", 0.387, 0.2408, 0.8, 3.5f, 0.24f, 0.88f, 0.86f, 0.90f),
 		VENUS("Venus", 0.723, 0.6152, 2.3, 2.2f, 0.42f, 1.00f, 0.97f, 0.88f),
 		MARS("Mars", 1.524, 1.8808, 4.1, 1.8f, 0.34f, 1.00f, 0.56f, 0.36f),
@@ -78,10 +76,10 @@ public final class PlanetSystem implements AutoCloseable {
 
 	public record PlanetEphemeris(
 		Planet planet,
-		float elongationRad,     // angle offset from the Sun along the ecliptic (-PI..PI)
-		float latitudeRad,       // small offset perpendicular to ecliptic
-		float brightness,        // apparent brightness 0.35..1.35 (brightest near opposition / max elongation)
-		boolean visibleAtNight   // true if sufficiently far from the Sun's glare
+		float elongationRad,
+		float latitudeRad,
+		float brightness,
+		boolean visibleAtNight
 	) {
 		public float elongationDegrees() {
 			return elongationRad * Mth.RAD_TO_DEG;
@@ -103,9 +101,7 @@ public final class PlanetSystem implements AutoCloseable {
 	private final int pixelStarIndexCount;
 
 	public PlanetSystem() {
-		// Pre-bake a single crisp Vanilla+ pixel-art 5x5 star pattern on the XZ plane (at y=0)
-		// Each planet transforms this static mesh onto the ecliptic with its own size and spectral tint.
-		int quadCount = 9; // center + 4 inner cross pixels + 4 outer faint cross tips
+		int quadCount = 9;
 		try (ByteBufferBuilder byteBuffer = ByteBufferBuilder.exactlySized(
 			quadCount * 4 * DefaultVertexFormat.POSITION_COLOR.getVertexSize()
 		)) {
@@ -116,16 +112,13 @@ public final class PlanetSystem implements AutoCloseable {
 			int innerCross = ARGB.color(195, 248, 248, 255);
 			int outerCross = ARGB.color(82, 235, 240, 255);
 
-			// Center bright pixel (1x1)
 			emitUnitPixel(builder, 0.0f, 0.0f, px * 0.55f, core);
 
-			// 4 inner cardinal pixels (forms crisp pixel "+" shape)
 			emitUnitPixel(builder, px * 1.0f, 0.0f, px * 0.45f, innerCross);
 			emitUnitPixel(builder, -px * 1.0f, 0.0f, px * 0.45f, innerCross);
 			emitUnitPixel(builder, 0.0f, px * 1.0f, px * 0.45f, innerCross);
 			emitUnitPixel(builder, 0.0f, -px * 1.0f, px * 0.45f, innerCross);
 
-			// 4 subtle outer tips (gives recognizable planetary brilliance without HD blur)
 			emitUnitPixel(builder, px * 2.0f, 0.0f, px * 0.38f, outerCross);
 			emitUnitPixel(builder, -px * 2.0f, 0.0f, px * 0.38f, outerCross);
 			emitUnitPixel(builder, 0.0f, px * 2.0f, px * 0.38f, outerCross);
@@ -134,7 +127,7 @@ public final class PlanetSystem implements AutoCloseable {
 			try (MeshData mesh = builder.buildOrThrow()) {
 				this.pixelStarIndexCount = mesh.drawState().indexCount();
 				this.pixelStarBuffer = RenderSystem.getDevice().createBuffer(
-					() -> "Noctis pixel planet star",
+					() -> "Better Overworld Sky pixel planet star",
 					GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_COPY_DST,
 					mesh.vertexBuffer()
 				);
@@ -158,22 +151,16 @@ public final class PlanetSystem implements AutoCloseable {
 			.orElse((level.getGameTime() + partialTick) / 24000.0);
 	}
 
-	/**
-	 * Computes the current geocentric ecliptic position and apparent brightness of a planet
-	 * from Minecraft's continuous world dayTime.
-	 */
 	public static PlanetEphemeris computeEphemeris(Planet planet, double mcDays) {
 		double years = mcDays / MC_YEAR_DAYS;
 		double earthAngle = years * Mth.TWO_PI;
 		double planetAngle = planet.epochPhaseRad + (years / planet.periodYears) * Mth.TWO_PI;
 
-		// Heliocentric 2D coordinates (Earth at 1 AU)
 		double ex = Math.cos(earthAngle);
 		double ey = Math.sin(earthAngle);
 		double px = planet.orbitAu * Math.cos(planetAngle);
 		double py = planet.orbitAu * Math.sin(planetAngle);
 
-		// Vector from Earth to Planet, and Earth to Sun (-ex, -ey)
 		double dx = px - ex;
 		double dy = py - ey;
 		double distAu = Math.sqrt(dx * dx + dy * dy);
@@ -181,7 +168,6 @@ public final class PlanetSystem implements AutoCloseable {
 		double geoPlanetLon = Math.atan2(dy, dx);
 		double geoSunLon = Math.atan2(-ey, -ex);
 
-		// Signed elongation from the Sun in [-PI, PI]
 		double diff = geoPlanetLon - geoSunLon;
 		while (diff > Math.PI) diff -= Math.PI * 2.0;
 		while (diff < -Math.PI) diff += Math.PI * 2.0;
@@ -189,13 +175,11 @@ public final class PlanetSystem implements AutoCloseable {
 		float elongation = (float) diff;
 		float lat = (float) (Math.sin(planetAngle) * planet.eclipticInclinationDeg * Mth.DEG_TO_RAD);
 
-		// Distance-normalized brightness: closer to Earth = brighter
 		double minDist = Math.abs(planet.orbitAu - 1.0);
 		double maxDist = planet.orbitAu + 1.0;
 		float closeness = (float) Mth.clamp((maxDist - distAu) / Math.max(0.1, maxDist - minDist), 0.0, 1.0);
 		float brightness = 0.65f + 0.55f * closeness;
 
-		// Venus is always very bright when outside solar glare; Mercury is subtler
 		if (planet == Planet.VENUS) {
 			brightness *= 1.25f;
 		} else if (planet == Planet.MERCURY) {
@@ -214,9 +198,6 @@ public final class PlanetSystem implements AutoCloseable {
 		return list;
 	}
 
-	/**
-	 * Renders all visible naked-eye planets along Minecraft's ecliptic plane (relative to sunAngle).
-	 */
 	public void render(
 		RenderPass renderPass,
 		RenderSystem.AutoStorageIndexBuffer quadIndices,
@@ -224,7 +205,7 @@ public final class PlanetSystem implements AutoCloseable {
 		float nightFactor,
 		float rainBrightness,
 		double mcDays,
-		NoctisConfig config
+		SkyConfig config
 	) {
 		if (!config.enablePlanets || nightFactor <= 0.04f || rainBrightness <= 0.05f) {
 			return;
@@ -233,8 +214,8 @@ public final class PlanetSystem implements AutoCloseable {
 		Matrix4fStack mvStack = RenderSystem.getModelViewStack();
 		GpuBuffer indexBuffer = quadIndices.getBuffer(pixelStarIndexCount);
 
-		renderPass.pushDebugGroup(() -> "Noctis planets");
-		renderPass.setPipeline(RenderSystem.getCompiledPipeline(NoctisPipelines.SKY_ADDITIVE_QUADS));
+		renderPass.pushDebugGroup(() -> "Better Overworld Sky planets");
+		renderPass.setPipeline(RenderSystem.getCompiledPipeline(SkyPipelines.SKY_ADDITIVE_QUADS));
 		RenderSystem.bindDefaultUniforms(renderPass);
 		renderPass.setVertexBuffer(0, pixelStarBuffer.slice());
 		renderPass.setIndexBuffer(indexBuffer, quadIndices.type());
@@ -247,9 +228,7 @@ public final class PlanetSystem implements AutoCloseable {
 				continue;
 			}
 
-			// Fade out smoothly if very close to the Sun's glare
 			float glareFade = Mth.clamp((Math.abs(eph.elongationRad()) - 0.18f) / 0.25f, 0.0f, 1.0f);
-			// Venus & Jupiter appear slightly earlier in twilight than regular stars
 			float twilightBoost = (planet == Planet.VENUS || planet == Planet.JUPITER)
 				? Mth.clamp(nightFactor * 1.45f, 0.0f, 1.0f)
 				: nightFactor;
@@ -259,7 +238,6 @@ public final class PlanetSystem implements AutoCloseable {
 				continue;
 			}
 
-			// Place planet along Minecraft's exact ecliptic: YP(-90) + XP(sunAngle + elongation) + ZP(inclination)
 			poseStack.pushPose();
 			poseStack.rotateDegrees(Axis.YP, -90.0f);
 			poseStack.rotate(Axis.XP, sunAngleRad + eph.elongationRad());

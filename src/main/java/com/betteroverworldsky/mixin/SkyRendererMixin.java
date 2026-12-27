@@ -1,10 +1,10 @@
-package com.noctis.sky.mixin;
+package com.betteroverworldsky.mixin;
 
+import com.betteroverworldsky.config.SkyConfig;
+import com.betteroverworldsky.render.EnhancedSkyRenderer;
+import com.betteroverworldsky.render.PlanetSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.renderpearl.api.commands.RenderPass;
-import com.noctis.sky.config.NoctisConfig;
-import com.noctis.sky.render.NoctisSkyRenderer;
-import com.noctis.sky.render.PlanetSystem;
 import net.minecraft.client.Camera;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.SkyRenderer;
@@ -22,18 +22,18 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(SkyRenderer.class)
 public abstract class SkyRendererMixin {
 	@Unique
-	private NoctisSkyRenderer noctis$renderer;
+	private EnhancedSkyRenderer bos$renderer;
 
 	@Unique
-	private NoctisSkyRenderer noctis$getOrCreateRenderer() {
-		if (this.noctis$renderer == null) {
-			this.noctis$renderer = new NoctisSkyRenderer();
+	private EnhancedSkyRenderer bos$getOrCreateRenderer() {
+		if (this.bos$renderer == null) {
+			this.bos$renderer = new EnhancedSkyRenderer();
 		}
-		return this.noctis$renderer;
+		return this.bos$renderer;
 	}
 
 	@Inject(method = "extractRenderState", at = @At("TAIL"))
-	private void noctis$extractEnvironmentState(
+	private void bos$extractEnvironmentState(
 		ClientLevel level,
 		float partialTick,
 		Camera camera,
@@ -47,10 +47,10 @@ public abstract class SkyRendererMixin {
 		double mcDays = PlanetSystem.getWorldDays(level, partialTick);
 		BlockPos pos = camera.blockPosition();
 		Biome biome = level.getBiome(pos).value();
-		NoctisConfig config = NoctisConfig.get();
+		SkyConfig config = SkyConfig.get();
 		boolean coldBiome = biome.getBaseTemperature() <= config.auroraColdTemperatureThreshold
 			|| biome.coldEnoughToSnow(pos, level.getSeaLevel());
-		noctis$getOrCreateRenderer().updateEnvironmentState(
+		bos$getOrCreateRenderer().updateEnvironmentState(
 			timeSeconds,
 			mcDays,
 			renderState.sunAngle,
@@ -62,33 +62,33 @@ public abstract class SkyRendererMixin {
 	}
 
 	@Inject(method = "renderMoon", at = @At("HEAD"))
-	private void noctis$renderLunarHalo(
+	private void bos$renderLunarHalo(
 		RenderPass renderPass,
 		MoonPhase moonPhase,
 		float rainBrightness,
 		PoseStack poseStack,
 		CallbackInfo ci
 	) {
-		noctis$getOrCreateRenderer().renderLunarHalo(renderPass, moonPhase, rainBrightness, poseStack);
+		bos$getOrCreateRenderer().renderLunarHalo(renderPass, moonPhase, rainBrightness, poseStack);
 	}
 
 	@Inject(method = "renderStars", at = @At("HEAD"), cancellable = true)
-	private void noctis$renderEnhancedNightSky(
+	private void bos$renderEnhancedNightSky(
 		RenderPass renderPass,
 		float starBrightness,
 		PoseStack poseStack,
 		CallbackInfo ci
 	) {
-		if (noctis$getOrCreateRenderer().renderNightSky(renderPass, starBrightness, poseStack)) {
+		if (bos$getOrCreateRenderer().renderNightSky(renderPass, starBrightness, poseStack)) {
 			ci.cancel();
 		}
 	}
 
 	@Inject(method = "close", at = @At("TAIL"))
-	private void noctis$closeRenderer(CallbackInfo ci) {
-		if (this.noctis$renderer != null) {
-			this.noctis$renderer.close();
-			this.noctis$renderer = null;
+	private void bos$closeRenderer(CallbackInfo ci) {
+		if (this.bos$renderer != null) {
+			this.bos$renderer.close();
+			this.bos$renderer = null;
 		}
 	}
 }

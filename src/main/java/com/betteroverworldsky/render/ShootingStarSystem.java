@@ -1,5 +1,6 @@
-package com.noctis.sky.render;
+package com.betteroverworldsky.render;
 
+import com.betteroverworldsky.config.SkyConfig;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
@@ -9,7 +10,6 @@ import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
-import com.noctis.sky.config.NoctisConfig;
 import net.minecraft.util.ARGB;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
@@ -20,7 +20,6 @@ import org.joml.Vector4f;
 
 /**
  * Zero-allocation shooting star pool using a single pre-baked static tapered streak quad.
- * Each active meteor is oriented and stretched via DynamicTransforms, avoiding any CPU vertex uploads.
  */
 public final class ShootingStarSystem implements AutoCloseable {
 	private static final int MAX_POOL = 8;
@@ -41,7 +40,7 @@ public final class ShootingStarSystem implements AutoCloseable {
 	}
 
 	private static GpuBuffer buildUnitStreakQuad() {
-		int vertexCount = 8; // 2 quads: crisp bright core + subtle outer glow
+		int vertexCount = 8;
 		try (ByteBufferBuilder byteBuffer = ByteBufferBuilder.exactlySized(
 			vertexCount * DefaultVertexFormat.POSITION_COLOR.getVertexSize()
 		)) {
@@ -50,14 +49,12 @@ public final class ShootingStarSystem implements AutoCloseable {
 			int headCore = ARGB.color(255, 245, 252, 255);
 			int tailCore = ARGB.color(0, 140, 200, 255);
 
-			// Core crisp streak (length along -Z from 0 to -1, width along X)
 			float coreHalfWidth = 0.14f;
 			builder.addVertex(-coreHalfWidth, 0.0f, 0.0f).setColor(headCore);
 			builder.addVertex(coreHalfWidth, 0.0f, 0.0f).setColor(headCore);
 			builder.addVertex(coreHalfWidth * 0.2f, 0.0f, -1.0f).setColor(tailCore);
 			builder.addVertex(-coreHalfWidth * 0.2f, 0.0f, -1.0f).setColor(tailCore);
 
-			// Soft outer bloom quad
 			int headGlow = ARGB.color(115, 190, 230, 255);
 			int tailGlow = ARGB.color(0, 110, 175, 255);
 			float glowHalfWidth = 0.36f;
@@ -68,7 +65,7 @@ public final class ShootingStarSystem implements AutoCloseable {
 
 			try (MeshData mesh = builder.buildOrThrow()) {
 				return RenderSystem.getDevice().createBuffer(
-					() -> "Noctis shooting star quad",
+					() -> "Better Overworld Sky shooting star quad",
 					GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_COPY_DST,
 					mesh.vertexBuffer()
 				);
@@ -81,7 +78,7 @@ public final class ShootingStarSystem implements AutoCloseable {
 		RenderSystem.AutoStorageIndexBuffer quadIndices,
 		double timeSeconds,
 		float starBrightness,
-		NoctisConfig config
+		SkyConfig config
 	) {
 		if (!config.enableShootingStars || starBrightness <= 0.15f) {
 			lastTimeSeconds = timeSeconds;
@@ -111,7 +108,6 @@ public final class ShootingStarSystem implements AutoCloseable {
 		spawnCooldownSeconds -= dt * config.shootingStarFrequency;
 		if (spawnCooldownSeconds <= 0.0f && activeCount < activeCap) {
 			spawnMeteor();
-			// Average 9 to 22 seconds between shooting stars at frequency 1.0
 			spawnCooldownSeconds = 9.0f + random.nextFloat() * 13.0f;
 			activeCount++;
 		}
@@ -121,10 +117,10 @@ public final class ShootingStarSystem implements AutoCloseable {
 		}
 
 		Matrix4fStack mvStack = RenderSystem.getModelViewStack();
-		GpuBuffer indexBuffer = quadIndices.getBuffer(12); // 2 quads = 12 indices
+		GpuBuffer indexBuffer = quadIndices.getBuffer(12);
 
-		renderPass.pushDebugGroup(() -> "Noctis shooting stars");
-		renderPass.setPipeline(RenderSystem.getCompiledPipeline(NoctisPipelines.SKY_ADDITIVE_QUADS));
+		renderPass.pushDebugGroup(() -> "Better Overworld Sky shooting stars");
+		renderPass.setPipeline(RenderSystem.getCompiledPipeline(SkyPipelines.SKY_ADDITIVE_QUADS));
 		RenderSystem.bindDefaultUniforms(renderPass);
 		renderPass.setVertexBuffer(0, streakBuffer.slice());
 		renderPass.setIndexBuffer(indexBuffer, quadIndices.type());
@@ -142,23 +138,20 @@ public final class ShootingStarSystem implements AutoCloseable {
 			}
 
 			float t = m.age / m.duration;
-			// Quick fade in, smooth fade out
 			float alpha = (t < 0.18f ? (t / 0.18f) : (1.0f - (t - 0.18f) / 0.82f));
 			alpha = Mth.clamp(alpha, 0.0f, 1.0f) * starBrightness * m.brightness;
 			if (alpha <= 0.005f) {
 				continue;
 			}
 
-			// Interpolate position along sky dome arc
 			pos.set(m.startDir).lerp(m.endDir, t).normalize(SKY_RADIUS);
 			tangent.set(m.endDir).sub(m.startDir).normalize();
-			normal.set(pos).negate().normalize(); // pointing toward camera/origin
+			normal.set(pos).negate().normalize();
 			right.set(tangent).cross(normal).normalize();
 			tangent.set(normal).cross(right).normalize();
 
 			float streakLength = m.length * (0.45f + 0.55f * Mth.sin(t * Mth.PI));
 
-			// Build basis matrix: X = right, Y = normal, Z = -tangent (so -Z points behind head)
 			basis.identity();
 			basis.m00(right.x).m01(right.y).m02(right.z);
 			basis.m10(normal.x).m11(normal.y).m12(normal.z);
@@ -195,7 +188,7 @@ public final class ShootingStarSystem implements AutoCloseable {
 		}
 
 		float azimuth = random.nextFloat() * Mth.TWO_PI;
-		float elevation = (0.35f + random.nextFloat() * 0.45f) * Mth.HALF_PI; // 31° to 72° above horizon
+		float elevation = (0.35f + random.nextFloat() * 0.45f) * Mth.HALF_PI;
 
 		float cosEl = Mth.cos(elevation);
 		slot.startDir.set(
@@ -204,7 +197,6 @@ public final class ShootingStarSystem implements AutoCloseable {
 			Mth.sin(azimuth) * cosEl
 		).normalize();
 
-		// Travel downward-ish across an arc of 18°-32°
 		float arcYaw = azimuth + (random.nextBoolean() ? 1.0f : -1.0f) * (0.28f + random.nextFloat() * 0.25f);
 		float arcEl = Math.max(0.14f, elevation - (0.18f + random.nextFloat() * 0.20f));
 		float cosEndEl = Mth.cos(arcEl);
@@ -219,7 +211,6 @@ public final class ShootingStarSystem implements AutoCloseable {
 		slot.length = 6.5f + random.nextFloat() * 6.5f;
 		slot.brightness = 0.85f + random.nextFloat() * 0.3f;
 
-		// Subtle tint: mostly ice-white, occasionally pale cyan or warm gold
 		float tintRoll = random.nextFloat();
 		if (tintRoll < 0.70f) {
 			slot.r = 0.96f;

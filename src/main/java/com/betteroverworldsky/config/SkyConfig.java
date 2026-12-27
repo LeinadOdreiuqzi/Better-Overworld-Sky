@@ -1,8 +1,8 @@
-package com.noctis.sky.config;
+package com.betteroverworldsky.config;
 
+import com.betteroverworldsky.BetterOverworldSkyClient;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import com.noctis.sky.NoctisClient;
 import net.fabricmc.loader.api.FabricLoader;
 
 import java.io.IOException;
@@ -11,7 +11,7 @@ import java.io.Writer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-public final class NoctisConfig {
+public final class SkyConfig {
 	private static final Gson GSON = new GsonBuilder()
 		.setPrettyPrinting()
 		.disableHtmlEscaping()
@@ -19,9 +19,9 @@ public final class NoctisConfig {
 
 	private static final Path CONFIG_PATH = FabricLoader.getInstance()
 		.getConfigDir()
-		.resolve("noctis.json");
+		.resolve("better_overworld_sky.json");
 
-	private static NoctisConfig instance = new NoctisConfig();
+	private static SkyConfig instance = new SkyConfig();
 	private static long configVersion = 1L;
 
 	// Master toggle
@@ -46,7 +46,7 @@ public final class NoctisConfig {
 	public float northStarSize = 0.44f;
 	public float northStarElevationDegrees = 28.0f;
 
-	// Naked-eye Planets & Astronomical Calendar (synced to MC dayTime)
+	// Naked-eye Planets & Astronomical Calendar (synced to MC clock)
 	public boolean enablePlanets = true;
 	public float planetBrightness = 1.15f;
 	public float planetSizeScale = 1.0f;
@@ -72,7 +72,7 @@ public final class NoctisConfig {
 	public float auroraOpacity = 0.34f;
 	public float auroraColdTemperatureThreshold = 0.15f;
 
-	public static NoctisConfig get() {
+	public static SkyConfig get() {
 		return instance;
 	}
 
@@ -87,17 +87,17 @@ public final class NoctisConfig {
 	public static void load() {
 		if (Files.exists(CONFIG_PATH)) {
 			try (Reader reader = Files.newBufferedReader(CONFIG_PATH)) {
-				NoctisConfig loaded = GSON.fromJson(reader, NoctisConfig.class);
+				SkyConfig loaded = GSON.fromJson(reader, SkyConfig.class);
 				if (loaded != null) {
 					loaded.sanitize();
 					instance = loaded;
 				}
 			} catch (Exception e) {
-				NoctisClient.LOGGER.error("Failed to read Noctis config at {}, using defaults", CONFIG_PATH, e);
-				instance = new NoctisConfig();
+				BetterOverworldSkyClient.LOGGER.error("Failed to read Better Overworld Sky config at {}, using defaults", CONFIG_PATH, e);
+				instance = new SkyConfig();
 			}
 		} else {
-			instance = new NoctisConfig();
+			instance = new SkyConfig();
 		}
 		instance.sanitize();
 		save();
@@ -111,7 +111,7 @@ public final class NoctisConfig {
 				GSON.toJson(instance, writer);
 			}
 		} catch (IOException e) {
-			NoctisClient.LOGGER.error("Failed to write Noctis config at {}", CONFIG_PATH, e);
+			BetterOverworldSkyClient.LOGGER.error("Failed to write Better Overworld Sky config at {}", CONFIG_PATH, e);
 		}
 	}
 

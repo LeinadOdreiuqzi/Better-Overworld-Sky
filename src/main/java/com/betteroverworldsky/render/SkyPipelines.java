@@ -1,19 +1,19 @@
-package com.noctis.sky.render;
+package com.betteroverworldsky.render;
 
+import com.betteroverworldsky.BetterOverworldSkyClient;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.renderpearl.api.pipeline.BlendFunction;
 import com.mojang.renderpearl.api.pipeline.ColorTargetState;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.renderpearl.api.pipeline.RenderPipeline;
-import com.noctis.sky.NoctisClient;
 import net.minecraft.client.renderer.BindGroupLayouts;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.resources.Identifier;
 
-public final class NoctisPipelines {
+public final class SkyPipelines {
 	public static RenderPipeline SKY_ADDITIVE_QUADS;
 
-	private NoctisPipelines() {
+	private SkyPipelines() {
 	}
 
 	public static void register() {
@@ -24,7 +24,7 @@ public final class NoctisPipelines {
 			RenderPipeline.builder(RenderPipelines.GLOBALS_SNIPPET)
 				.withBindGroupLayout(BindGroupLayouts.PROJECTION)
 				.withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
-				.withLocation(Identifier.fromNamespaceAndPath(NoctisClient.MOD_ID, "pipeline/sky_additive_quads"))
+				.withLocation(Identifier.fromNamespaceAndPath(BetterOverworldSkyClient.MOD_ID, "pipeline/sky_additive_quads"))
 				.withVertexShader("core/position_color")
 				.withFragmentShader("core/position_color")
 				.withColorTargetState(new ColorTargetState(BlendFunction.OVERLAY))

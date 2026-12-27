@@ -1,21 +1,21 @@
 {
 	"schemaVersion": 1,
-	"id": "noctis",
+	"id": "better_overworld_sky",
 	"version": "${version}",
-	"name": "Noctis",
-	"description": "Vanilla+ high-performance night sky enhancement with multi-layer colored twinkling stars, Milky Way band, shooting stars, lunar halo, North Star, and cold-biome auroras.",
+	"name": "Better Overworld Sky",
+	"description": "Vanilla+ high-performance Overworld night sky enhancement with parallax twinkling stars, pixel-art Milky Way, naked-eye planets synced to an astronomical calendar, shooting stars, lunar halo, Polaris, and cold-biome auroras.",
 	"authors": [
-		"Noctis"
+		"LeinadOdreiuqzi"
 	],
 	"license": "MIT",
 	"environment": "client",
 	"entrypoints": {
 		"client": [
-			"com.noctis.sky.NoctisClient"
+			"com.betteroverworldsky.BetterOverworldSkyClient"
 		]
 	},
 	"mixins": [
-		"noctis.mixins.json"
+		"better_overworld_sky.mixins.json"
 	],
 	"depends": {
 		"fabricloader": ">=0.20.0",

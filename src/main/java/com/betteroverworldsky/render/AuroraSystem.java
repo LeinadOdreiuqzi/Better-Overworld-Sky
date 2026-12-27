@@ -1,5 +1,6 @@
-package com.noctis.sky.render;
+package com.betteroverworldsky.render;
 
+import com.betteroverworldsky.config.SkyConfig;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
@@ -9,7 +10,6 @@ import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
-import com.noctis.sky.config.NoctisConfig;
 import net.minecraft.util.ARGB;
 import net.minecraft.util.Mth;
 import org.joml.Matrix4f;
@@ -18,7 +18,6 @@ import org.joml.Vector4f;
 
 /**
  * Cold-biome northern lights (auroras) built from pre-baked static faceted vertical curtain ribbons.
- * Smoothly fades in/out based on biome temperature and night brightness, with zero per-frame mesh rebuilds.
  */
 public final class AuroraSystem implements AutoCloseable {
 	private static final int RIBBON_COUNT = 3;
@@ -31,14 +30,12 @@ public final class AuroraSystem implements AutoCloseable {
 	private double lastTimeSeconds = -1.0;
 
 	public AuroraSystem() {
-		// 3 layered curtains in the northern sky (-Z) with Vanilla+ emerald -> teal -> faint violet gradients
 		ribbonBuffers[0] = buildRibbon(0, 92.0f, 34.0f, 24.0f, 1.35f, 0.0f);
 		ribbonBuffers[1] = buildRibbon(1, 88.0f, 40.0f, 20.0f, 1.10f, 1.9f);
 		ribbonBuffers[2] = buildRibbon(2, 95.0f, 28.0f, 18.0f, 1.55f, 3.7f);
 	}
 
 	private GpuBuffer buildRibbon(int idx, float radius, float baseHeight, float curtainHeight, float arcSpanRad, float waveOffset) {
-		// Each segment has 2 stacked vertical quads (lower bright band + upper fading violet band)
 		int quadCount = SEGMENTS_PER_RIBBON * 2;
 		int vertexCount = quadCount * 4;
 
@@ -51,24 +48,20 @@ public final class AuroraSystem implements AutoCloseable {
 				float u0 = (float) i / SEGMENTS_PER_RIBBON;
 				float u1 = (float) (i + 1) / SEGMENTS_PER_RIBBON;
 
-				// Smooth edge fade at left & right ends of the curtain
 				float edge0 = Mth.sin(u0 * Mth.PI);
 				float edge1 = Mth.sin(u1 * Mth.PI);
 				edge0 *= edge0;
 				edge1 *= edge1;
 
-				// Subtle undulating shimmer along the curtain
 				float wave0 = 0.72f + 0.28f * Mth.sin(u0 * Mth.TWO_PI * 3.0f + waveOffset);
 				float wave1 = 0.72f + 0.28f * Mth.sin(u1 * Mth.TWO_PI * 3.0f + waveOffset);
 
 				float a0 = edge0 * wave0;
 				float a1 = edge1 * wave1;
 
-				// Azimuth centered around North (-Z -> angle = -PI/2 in X/Z plane where x=cos, z=sin)
 				float angle0 = -Mth.HALF_PI + (u0 - 0.5f) * arcSpanRad;
 				float angle1 = -Mth.HALF_PI + (u1 - 0.5f) * arcSpanRad;
 
-				// Gentle ribbon meander in radius and height
 				float r0 = radius + Mth.sin(u0 * Mth.TWO_PI * 2.0f + waveOffset) * 7.5f;
 				float r1 = radius + Mth.sin(u1 * Mth.TWO_PI * 2.0f + waveOffset) * 7.5f;
 
@@ -86,7 +79,6 @@ public final class AuroraSystem implements AutoCloseable {
 				float x1 = Mth.cos(angle1) * r1;
 				float z1 = Mth.sin(angle1) * r1;
 
-				// Slight inward lean toward zenith for upper tips
 				float lean = 0.88f;
 				float x0Top = x0 * lean;
 				float z0Top = z0 * lean;
@@ -98,7 +90,6 @@ public final class AuroraSystem implements AutoCloseable {
 				float x1Mid = Mth.lerp(0.45f, x1, x1Top);
 				float z1Mid = Mth.lerp(0.45f, z1, z1Top);
 
-				// Vanilla+ palette: crisp emerald-green base -> aqua-teal core -> soft violet top fade
 				int botColor0 = ARGB.color((int) (a0 * 220), 62, 235, 145);
 				int botColor1 = ARGB.color((int) (a1 * 220), 62, 235, 145);
 
@@ -108,13 +99,11 @@ public final class AuroraSystem implements AutoCloseable {
 				int topColor0 = ARGB.color(0, 145, 90, 235);
 				int topColor1 = ARGB.color(0, 145, 90, 235);
 
-				// Lower band (emerald -> teal)
 				builder.addVertex(x0, yBot0, z0).setColor(botColor0);
 				builder.addVertex(x1, yBot1, z1).setColor(botColor1);
 				builder.addVertex(x1Mid, yMid1, z1Mid).setColor(midColor1);
 				builder.addVertex(x0Mid, yMid0, z0Mid).setColor(midColor0);
 
-				// Upper band (teal -> fading violet)
 				builder.addVertex(x0Mid, yMid0, z0Mid).setColor(midColor0);
 				builder.addVertex(x1Mid, yMid1, z1Mid).setColor(midColor1);
 				builder.addVertex(x1Top, yTop1, z1Top).setColor(topColor1);
@@ -124,7 +113,7 @@ public final class AuroraSystem implements AutoCloseable {
 			try (MeshData mesh = builder.buildOrThrow()) {
 				ribbonIndexCounts[idx] = mesh.drawState().indexCount();
 				return RenderSystem.getDevice().createBuffer(
-					() -> "Noctis aurora ribbon " + idx,
+					() -> "Better Overworld Sky aurora ribbon " + idx,
 					GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_COPY_DST,
 					mesh.vertexBuffer()
 				);
@@ -138,7 +127,7 @@ public final class AuroraSystem implements AutoCloseable {
 		double timeSeconds,
 		float starBrightness,
 		boolean inColdBiome,
-		NoctisConfig config
+		SkyConfig config
 	) {
 		float dt = 0.0f;
 		if (lastTimeSeconds >= 0.0) {
@@ -150,7 +139,6 @@ public final class AuroraSystem implements AutoCloseable {
 			? Mth.clamp((starBrightness - 0.15f) / 0.55f, 0.0f, 1.0f)
 			: 0.0f;
 
-		// Smooth 3-second fade in/out when crossing biome borders or dawn/dusk
 		float blend = Math.min(1.0f, dt * 0.45f);
 		smoothedPresence = Mth.lerp(blend, smoothedPresence, target);
 
@@ -159,8 +147,8 @@ public final class AuroraSystem implements AutoCloseable {
 		}
 
 		Matrix4fStack mvStack = RenderSystem.getModelViewStack();
-		renderPass.pushDebugGroup(() -> "Noctis auroras");
-		renderPass.setPipeline(RenderSystem.getCompiledPipeline(NoctisPipelines.SKY_ADDITIVE_QUADS));
+		renderPass.pushDebugGroup(() -> "Better Overworld Sky auroras");
+		renderPass.setPipeline(RenderSystem.getCompiledPipeline(SkyPipelines.SKY_ADDITIVE_QUADS));
 		RenderSystem.bindDefaultUniforms(renderPass);
 
 		for (int i = 0; i < RIBBON_COUNT; i++) {

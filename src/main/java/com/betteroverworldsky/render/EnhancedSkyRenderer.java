@@ -1,5 +1,6 @@
-package com.noctis.sky.render;
+package com.betteroverworldsky.render;
 
+import com.betteroverworldsky.config.SkyConfig;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
@@ -10,7 +11,6 @@ import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
-import com.noctis.sky.config.NoctisConfig;
 import net.minecraft.util.ARGB;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
@@ -25,20 +25,11 @@ import java.util.ArrayList;
 
 /**
  * High-performance Vanilla+ pixel-art night sky renderer for Minecraft 26.3 (RenderPearl).
- *
- * Features:
- * - 3 depth star layers with smooth angular camera parallax
- * - 12 asynchronous quasi-periodic twinkle buckets per layer (36 independent groups, slow & irregular)
- * - Realistic pixel-art Milky Way with the Great Rift dark dust lane & warm galactic core bulge
- * - Crisp grid-aligned pixel-art Polaris (North Star) & bright stars
- * - Heliocentric astronomical calendar rendering Mercury, Venus, Mars, Jupiter & Saturn as steady pixel stars
- * - Seamless soft radial lunar halo, shooting stars, and cold-biome auroras
  */
-public final class NoctisSkyRenderer implements AutoCloseable {
+public final class EnhancedSkyRenderer implements AutoCloseable {
 	private static final int DEPTH_LAYERS = 3;
 	private static final int TWINKLE_BUCKETS = 12;
 
-	// Distinct spherical radii and parallax multipliers per star depth layer (Far, Mid, Near)
 	private static final float[] LAYER_RADIUS = {118.0f, 98.0f, 80.0f};
 	private static final float[] LAYER_PARALLAX = {-0.024f, 0.014f, 0.058f};
 
@@ -46,19 +37,17 @@ public final class NoctisSkyRenderer implements AutoCloseable {
 	private static final float MILKY_WAY_PARALLAX = -0.024f;
 	private static final float NORTH_STAR_RADIUS = 84.0f;
 
-	// Realistic O/B/A/F/G/K/M star spectral tints (RGB 0..1)
 	private static final float[][] SPECTRAL_PALETTE = {
-		{0.66f, 0.80f, 1.00f}, // Blue-white (O/B)
-		{0.84f, 0.91f, 1.00f}, // Ice-white (A)
-		{0.98f, 0.98f, 1.00f}, // Pure white (F)
-		{1.00f, 0.95f, 0.83f}, // Warm yellow-white (G)
-		{1.00f, 0.83f, 0.64f}, // Soft amber (K)
-		{0.98f, 0.70f, 0.54f}  // Subtle red-orange (M)
+		{0.66f, 0.80f, 1.00f},
+		{0.84f, 0.91f, 1.00f},
+		{0.98f, 0.98f, 1.00f},
+		{1.00f, 0.95f, 0.83f},
+		{1.00f, 0.83f, 0.64f},
+		{0.98f, 0.70f, 0.54f}
 	};
 
 	private static final float[] SPECTRAL_WEIGHTS = {0.15f, 0.24f, 0.29f, 0.16f, 0.11f, 0.05f};
 
-	// Precomputed irregular frequencies & phases for 36 asynchronous twinkle buckets
 	private static final float[] TWINKLE_F1 = new float[DEPTH_LAYERS * TWINKLE_BUCKETS];
 	private static final float[] TWINKLE_F2 = new float[DEPTH_LAYERS * TWINKLE_BUCKETS];
 	private static final float[] TWINKLE_F3 = new float[DEPTH_LAYERS * TWINKLE_BUCKETS];
@@ -106,12 +95,12 @@ public final class NoctisSkyRenderer implements AutoCloseable {
 	private float cameraYawDeg = 0.0f;
 	private float cameraPitchDeg = 0.0f;
 
-	public NoctisSkyRenderer() {
+	public EnhancedSkyRenderer() {
 		this.quadIndices = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS);
 		this.shootingStars = new ShootingStarSystem();
 		this.auroras = new AuroraSystem();
 		this.planets = new PlanetSystem();
-		rebuildStaticBuffers(NoctisConfig.get());
+		rebuildStaticBuffers(SkyConfig.get());
 	}
 
 	public void updateEnvironmentState(
@@ -132,20 +121,20 @@ public final class NoctisSkyRenderer implements AutoCloseable {
 		this.cameraPitchDeg = pitchDeg;
 	}
 
-	private void ensureUpToDate(NoctisConfig config) {
-		long version = NoctisConfig.getVersion();
+	private void ensureUpToDate(SkyConfig config) {
+		long version = SkyConfig.getVersion();
 		if (version != builtConfigVersion) {
 			rebuildStaticBuffers(config);
 		}
 	}
 
-	private void rebuildStaticBuffers(NoctisConfig config) {
+	private void rebuildStaticBuffers(SkyConfig config) {
 		closeStaticBuffers();
 		buildStarDepthLayers(config);
 		this.milkyWayBuffer = buildMilkyWay(config);
 		this.northStarBuffer = buildNorthStar(config);
 		this.lunarHaloBuffer = buildLunarHalo();
-		this.builtConfigVersion = NoctisConfig.getVersion();
+		this.builtConfigVersion = SkyConfig.getVersion();
 	}
 
 	private void closeStaticBuffers() {
@@ -170,11 +159,7 @@ public final class NoctisSkyRenderer implements AutoCloseable {
 		}
 	}
 
-	/**
-	 * Builds 3 depth-separated static star buffers (Far, Mid, Near), each partitioned into 12 asynchronous
-	 * twinkle buckets. Prominent foreground stars use crisp Vanilla+ 3x3 pixel-art "+" shapes.
-	 */
-	private void buildStarDepthLayers(NoctisConfig config) {
+	private void buildStarDepthLayers(SkyConfig config) {
 		RandomSource random = RandomSource.createThreadLocalInstance(config.starSeed);
 		int count = config.starCount;
 
@@ -209,17 +194,14 @@ public final class NoctisSkyRenderer implements AutoCloseable {
 			boolean pixelCross = false;
 
 			if (tier < 0.56f) {
-				// Layer 0: Deep background field (fine, distant, dense)
 				layer = 0;
 				sizeFactor = random.nextFloat() * 0.28f;
 				alphaFactor = 0.34f + random.nextFloat() * 0.34f;
 			} else if (tier < 0.89f) {
-				// Layer 1: Mid field (balanced Vanilla+ crisp square stars)
 				layer = 1;
 				sizeFactor = 0.26f + random.nextFloat() * 0.36f;
 				alphaFactor = 0.64f + random.nextFloat() * 0.28f;
 			} else {
-				// Layer 2: Near foreground (brightest stars with crisp Vanilla+ pixel-art "+" arms)
 				layer = 2;
 				sizeFactor = 0.58f + random.nextFloat() * 0.42f;
 				alphaFactor = 0.88f + random.nextFloat() * 0.12f;
@@ -234,12 +216,10 @@ public final class NoctisSkyRenderer implements AutoCloseable {
 			float radiusScale = LAYER_RADIUS[layer] / 100.0f;
 			float size = Mth.lerp(sizeFactor, config.starMinSize, config.starMaxSize) * radiusScale;
 			int color = pickStarColor(random, config, alphaFactor);
-			// Keep pixel-art stars grid-aligned (multiples of 90° or small discrete angles for singles)
 			float roll = pixelCross ? 0.0f : (float) (random.nextDouble() * Math.PI * 2.0);
 			int bucket = random.nextInt(TWINKLE_BUCKETS);
 
 			layerBuckets[layer][bucket].add(new StarData(dir, size, roll, color, pixelCross));
-			// Crisp 3x3 pixel-art "+" star = 5 grid-aligned square pixels (center + 4 arms)
 			layerQuads[layer] += pixelCross ? 5 : 1;
 		}
 
@@ -272,7 +252,6 @@ public final class NoctisSkyRenderer implements AutoCloseable {
 							.rotateZ(-star.roll);
 
 						if (star.pixelCross) {
-							// Authentic Vanilla+ 3x3 pixel-art star: bright center pixel + 4 softer cardinal pixels
 							float px = star.size * 0.82f;
 							int r = ARGB.red(star.color);
 							int g = ARGB.green(star.color);
@@ -301,7 +280,7 @@ public final class NoctisSkyRenderer implements AutoCloseable {
 				final int layerId = l;
 				try (MeshData mesh = builder.buildOrThrow()) {
 					starLayerBuffers[l] = RenderSystem.getDevice().createBuffer(
-						() -> "Noctis star layer " + layerId,
+						() -> "Better Overworld Sky star layer " + layerId,
 						GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_COPY_DST,
 						mesh.vertexBuffer()
 					);
@@ -324,9 +303,6 @@ public final class NoctisSkyRenderer implements AutoCloseable {
 		builder.addVertex(new Vector3f(-halfW, -halfH, 0.0f).mul(rot).add(center)).setColor(argb);
 	}
 
-	/**
-	 * Emits a crisp grid-aligned pixel square at (gridX, gridY) in units of full pixel width (2 * halfPx).
-	 */
 	private static void emitPixelAt(
 		BufferBuilder builder,
 		Vector3f center,
@@ -345,7 +321,7 @@ public final class NoctisSkyRenderer implements AutoCloseable {
 		builder.addVertex(new Vector3f(ox - halfPx, oy - halfPx, 0.0f).mul(rot).add(center)).setColor(argb);
 	}
 
-	private static int pickStarColor(RandomSource random, NoctisConfig config, float alphaFactor) {
+	private static int pickStarColor(RandomSource random, SkyConfig config, float alphaFactor) {
 		float r = 1.0f;
 		float g = 1.0f;
 		float b = 1.0f;
@@ -369,14 +345,7 @@ public final class NoctisSkyRenderer implements AutoCloseable {
 		return ARGB.color(a, (int) (r * 255.0f), (int) (g * 255.0f), (int) (b * 255.0f));
 	}
 
-	/**
-	 * Builds a realistic pixel-art Milky Way modeled after the real night sky:
-	 * - Uses overlapping quantized pixel-art cloud quads (no smooth HD ribbons)
-	 * - Carves out the Great Rift (dark dust lane) splitting the galactic plane into two organic arms
-	 * - Features a warmer, denser Sagittarius Galactic Core bulge and cooler indigo/silver outer arms
-	 * - Populated with dense micro-star dust grains concentrated in the bright star clouds
-	 */
-	private GpuBuffer buildMilkyWay(NoctisConfig config) {
+	private GpuBuffer buildMilkyWay(SkyConfig config) {
 		int broadCloudQuads = 1200;
 		int knotCloudQuads = 950;
 		int dustStars = config.milkyWayDustStars;
@@ -395,7 +364,6 @@ public final class NoctisSkyRenderer implements AutoCloseable {
 			BufferBuilder builder = new BufferBuilder(byteBuffer, PrimitiveTopology.QUADS, DefaultVertexFormat.POSITION_COLOR);
 			int emitted = 0;
 
-			// 1. Broad pixel-art galactic mist patches (quantized square blocks forming organic clouds)
 			for (int i = 0; i < broadCloudQuads; i++) {
 				float lon = random.nextFloat() * Mth.TWO_PI;
 				float coreStrength = galacticCoreStrength(lon);
@@ -413,7 +381,6 @@ public final class NoctisSkyRenderer implements AutoCloseable {
 				Vector3f refUp = Math.abs(dir.y) > 0.97f ? fallbackUp : up;
 				Matrix3f rot = new Matrix3f().rotateTowards(new Vector3f(pos).negate(), refUp);
 
-				// Crisp pixel-art square patch (quantized to discrete pixel sizes)
 				float size = 1.65f + random.nextInt(3) * 0.65f;
 				float alpha = density * (0.11f + 0.06f * random.nextFloat());
 				int color = milkyWayCloudColor(coreStrength, density, alpha, false);
@@ -421,12 +388,10 @@ public final class NoctisSkyRenderer implements AutoCloseable {
 				emitted++;
 			}
 
-			// 2. Mid-scale brighter star-cloud knots along both luminous arms bordering the Great Rift
 			for (int i = 0; i < knotCloudQuads; i++) {
 				float lon = random.nextFloat() * Mth.TWO_PI;
 				float coreStrength = galacticCoreStrength(lon);
 				float spreadWidth = 0.14f + 0.09f * coreStrength;
-				// Bias slightly away from the exact center line so both arms framing the Great Rift pop
 				float side = random.nextBoolean() ? 1.0f : -1.0f;
 				float distFromCenter = (0.032f + random.nextFloat() * spreadWidth * 0.78f);
 				float latOffset = side * distFromCenter;
@@ -449,7 +414,6 @@ public final class NoctisSkyRenderer implements AutoCloseable {
 				emitted++;
 			}
 
-			// 3. Dense Vanilla+ micro-star dust grains avoiding the darkest heart of the Great Rift
 			for (int i = 0; i < dustStars; i++) {
 				float lon = random.nextFloat() * Mth.TWO_PI;
 				float coreStrength = galacticCoreStrength(lon);
@@ -486,7 +450,7 @@ public final class NoctisSkyRenderer implements AutoCloseable {
 			try (MeshData mesh = builder.buildOrThrow()) {
 				milkyWayIndexCount = mesh.drawState().indexCount();
 				return RenderSystem.getDevice().createBuffer(
-					() -> "Noctis pixel Milky Way",
+					() -> "Better Overworld Sky pixel Milky Way",
 					GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_COPY_DST,
 					mesh.vertexBuffer()
 				);
@@ -495,7 +459,6 @@ public final class NoctisSkyRenderer implements AutoCloseable {
 	}
 
 	private static float galacticCoreStrength(float lon) {
-		// Sagittarius core centered around lon = 1.15 rad
 		float d = 0.5f + 0.5f * Mth.cos(lon - 1.15f);
 		return d * d;
 	}
@@ -504,21 +467,15 @@ public final class NoctisSkyRenderer implements AutoCloseable {
 		return 0.045f * Mth.sin(lon * 2.0f + 0.35f) + 0.022f * Mth.cos(lon * 5.0f - 0.7f);
 	}
 
-	/**
-	 * Evaluates organic galactic cloud density including the real-world Great Rift dark dust lane.
-	 */
 	private static float galacticCloudDensity(float lon, float lat, float latOffset, float spreadWidth, float coreStrength) {
-		// Smooth cross-band envelope
 		float normLat = Math.abs(latOffset) / Math.max(0.05f, spreadWidth);
 		float band = Mth.clamp(1.0f - normLat * normLat, 0.0f, 1.0f);
 
-		// Multi-harmonic organic clumpiness (star clouds & dust pockets)
 		float clump = 0.55f
 			+ 0.24f * Mth.sin(lon * 4.0f + lat * 12.0f + 0.6f)
 			+ 0.14f * Mth.cos(lon * 9.0f - lat * 18.0f - 1.2f)
 			+ 0.09f * Mth.sin(lon * 15.0f + lat * 26.0f);
 
-		// Great Rift dark dust lane meandering right down the center of the Milky Way (strongest near the core)
 		float riftCenter = 0.015f * Mth.sin(lon * 3.0f - 0.4f) + 0.008f * Mth.cos(lon * 7.0f + 1.1f);
 		float riftDist = (latOffset - riftCenter) / 0.048f;
 		float riftDepth = (0.48f + 0.40f * coreStrength) * (float) Math.exp(-(riftDist * riftDist));
@@ -529,7 +486,6 @@ public final class NoctisSkyRenderer implements AutoCloseable {
 
 	private static int milkyWayCloudColor(float coreStrength, float density, float alpha, boolean isKnot) {
 		float warm = Mth.clamp(coreStrength * 0.85f + (isKnot ? 0.15f : 0.0f), 0.0f, 1.0f);
-		// Outer arms: cool slate-indigo / pale blue; Galactic core: warm dusty cream-lavender
 		int r = (int) Mth.lerp(warm, isKnot ? 132 : 82, isKnot ? 228 : 178);
 		int g = (int) Mth.lerp(warm, isKnot ? 152 : 104, isKnot ? 210 : 168);
 		int b = (int) Mth.lerp(warm, isKnot ? 218 : 176, isKnot ? 236 : 212);
@@ -547,18 +503,13 @@ public final class NoctisSkyRenderer implements AutoCloseable {
 		return p.mul(tilt);
 	}
 
-	/**
-	 * Builds Polaris (North Star) in authentic crisp Vanilla+ pixel art (7x7 grid-aligned square pixels).
-	 * Fixed in world-space North (-Z) at the configured elevation for real navigation.
-	 */
-	private GpuBuffer buildNorthStar(NoctisConfig config) {
+	private GpuBuffer buildNorthStar(SkyConfig config) {
 		float elevRad = config.northStarElevationDegrees * Mth.DEG_TO_RAD;
 		Vector3f dir = new Vector3f(0.0f, Mth.sin(elevRad), -Mth.cos(elevRad)).normalize();
 		Vector3f center = new Vector3f(dir).mul(NORTH_STAR_RADIUS);
 		Matrix3f rot = new Matrix3f().rotateTowards(new Vector3f(center).negate(), new Vector3f(0.0f, 1.0f, 0.0f));
 
 		float px = config.northStarSize * 0.42f * (NORTH_STAR_RADIUS / 100.0f);
-		// 1 center + 4 inner cross + 4 inner diag + 4 mid cross + 4 outer cross + 8 subtle glow = 25 pixel quads
 		int quadCount = 25;
 
 		try (ByteBufferBuilder byteBuffer = ByteBufferBuilder.exactlySized(
@@ -566,41 +517,35 @@ public final class NoctisSkyRenderer implements AutoCloseable {
 		)) {
 			BufferBuilder builder = new BufferBuilder(byteBuffer, PrimitiveTopology.QUADS, DefaultVertexFormat.POSITION_COLOR);
 
-			int cCore = ARGB.color(255, 255, 255, 255);      // Pure white center
-			int cInner = ARGB.color(235, 226, 246, 255);     // Crisp ice-white inner cross
-			int cDiag = ARGB.color(130, 190, 232, 255);      // Soft pixel diamond corners
-			int cMid = ARGB.color(160, 196, 238, 255);       // Mid cardinal rays
-			int cTip = ARGB.color(72, 165, 220, 255);        // Outer 1px tips
-			int cGlow = ARGB.color(36, 145, 205, 255);       // Subtle stepped pixel aura
+			int cCore = ARGB.color(255, 255, 255, 255);
+			int cInner = ARGB.color(235, 226, 246, 255);
+			int cDiag = ARGB.color(130, 190, 232, 255);
+			int cMid = ARGB.color(160, 196, 238, 255);
+			int cTip = ARGB.color(72, 165, 220, 255);
+			int cGlow = ARGB.color(36, 145, 205, 255);
 
-			// Center (0,0)
 			emitPixelAt(builder, center, rot, 0, 0, px, cCore);
 
-			// Inner cross (±1,0), (0,±1)
 			emitPixelAt(builder, center, rot, 1, 0, px, cInner);
 			emitPixelAt(builder, center, rot, -1, 0, px, cInner);
 			emitPixelAt(builder, center, rot, 0, 1, px, cInner);
 			emitPixelAt(builder, center, rot, 0, -1, px, cInner);
 
-			// Inner diagonals (±1,±1)
 			emitPixelAt(builder, center, rot, 1, 1, px, cDiag);
 			emitPixelAt(builder, center, rot, -1, 1, px, cDiag);
 			emitPixelAt(builder, center, rot, 1, -1, px, cDiag);
 			emitPixelAt(builder, center, rot, -1, -1, px, cDiag);
 
-			// Mid cardinal rays (±2,0), (0,±2)
 			emitPixelAt(builder, center, rot, 2, 0, px, cMid);
 			emitPixelAt(builder, center, rot, -2, 0, px, cMid);
 			emitPixelAt(builder, center, rot, 0, 2, px, cMid);
 			emitPixelAt(builder, center, rot, 0, -2, px, cMid);
 
-			// Outer 1px tips (±3,0), (0,±3)
 			emitPixelAt(builder, center, rot, 3, 0, px, cTip);
 			emitPixelAt(builder, center, rot, -3, 0, px, cTip);
 			emitPixelAt(builder, center, rot, 0, 3, px, cTip);
 			emitPixelAt(builder, center, rot, 0, -3, px, cTip);
 
-			// Subtle stepped pixel-art halo shoulders (±2,±1) & (±1,±2)
 			emitPixelAt(builder, center, rot, 2, 1, px, cGlow);
 			emitPixelAt(builder, center, rot, 2, -1, px, cGlow);
 			emitPixelAt(builder, center, rot, -2, 1, px, cGlow);
@@ -613,7 +558,7 @@ public final class NoctisSkyRenderer implements AutoCloseable {
 			try (MeshData mesh = builder.buildOrThrow()) {
 				northStarIndexCount = mesh.drawState().indexCount();
 				return RenderSystem.getDevice().createBuffer(
-					() -> "Noctis pixel North Star",
+					() -> "Better Overworld Sky pixel North Star",
 					GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_COPY_DST,
 					mesh.vertexBuffer()
 				);
@@ -621,10 +566,6 @@ public final class NoctisSkyRenderer implements AutoCloseable {
 		}
 	}
 
-	/**
-	 * Builds a seamless, organic radial lunar halo starting continuously from r=0 (no hollow cutout)
-	 * with 5 smooth exponential-falloff rings proportioned to Minecraft's Moon disc.
-	 */
 	private GpuBuffer buildLunarHalo() {
 		float[] radii = {0.0f, 0.22f, 0.44f, 0.68f, 0.86f, 1.0f};
 		int[] colors = {
@@ -670,7 +611,7 @@ public final class NoctisSkyRenderer implements AutoCloseable {
 			try (MeshData mesh = builder.buildOrThrow()) {
 				lunarHaloIndexCount = mesh.drawState().indexCount();
 				return RenderSystem.getDevice().createBuffer(
-					() -> "Noctis lunar halo",
+					() -> "Better Overworld Sky lunar halo",
 					GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_COPY_DST,
 					mesh.vertexBuffer()
 				);
@@ -679,7 +620,7 @@ public final class NoctisSkyRenderer implements AutoCloseable {
 	}
 
 	public void renderLunarHalo(RenderPass renderPass, MoonPhase moonPhase, float rainBrightness, PoseStack poseStack) {
-		NoctisConfig config = NoctisConfig.get();
+		SkyConfig config = SkyConfig.get();
 		if (!config.enabled || !config.enableLunarHalo || config.lunarHaloOpacity <= 0.005f) {
 			return;
 		}
@@ -709,8 +650,8 @@ public final class NoctisSkyRenderer implements AutoCloseable {
 		);
 
 		GpuBuffer indexBuffer = quadIndices.getBuffer(lunarHaloIndexCount);
-		renderPass.pushDebugGroup(() -> "Noctis lunar halo");
-		renderPass.setPipeline(RenderSystem.getCompiledPipeline(NoctisPipelines.SKY_ADDITIVE_QUADS));
+		renderPass.pushDebugGroup(() -> "Better Overworld Sky lunar halo");
+		renderPass.setPipeline(RenderSystem.getCompiledPipeline(SkyPipelines.SKY_ADDITIVE_QUADS));
 		RenderSystem.bindDefaultUniforms(renderPass);
 		renderPass.setUniform("DynamicTransforms", dynamicSlice);
 		renderPass.setVertexBuffer(0, lunarHaloBuffer.slice());
@@ -722,46 +663,38 @@ public final class NoctisSkyRenderer implements AutoCloseable {
 	}
 
 	public boolean renderNightSky(RenderPass renderPass, float starBrightness, PoseStack starPoseStack) {
-		NoctisConfig config = NoctisConfig.get();
+		SkyConfig config = SkyConfig.get();
 		if (!config.enabled) {
 			return false;
 		}
 		ensureUpToDate(config);
 
-		// Vanilla starBrightness peaks at 0.5 at midnight; normalize to 0..1
 		float nightFactor = Mth.clamp(starBrightness * 2.0f, 0.0f, 1.0f);
 		float boostedBrightness = Mth.clamp(starBrightness * config.starBrightnessMultiplier, 0.0f, 1.8f);
 
-		// 1. Pixel-art Milky Way (deepest parallax plane)
 		if (config.enableMilkyWay && milkyWayBuffer != null && milkyWayIndexCount > 0 && config.milkyWayOpacity > 0.005f) {
 			renderMilkyWay(renderPass, nightFactor * config.milkyWayOpacity, starPoseStack, config);
 		}
 
-		// 2. 3-Layer parallax stars with 12-bucket slow asynchronous twinkling
 		boolean renderedCustomStars = false;
 		if (config.enableCustomStars) {
 			renderParallaxStarLayers(renderPass, boostedBrightness, starPoseStack, config);
 			renderedCustomStars = true;
 		}
 
-		// 3. Naked-eye Planets (steady pixel-art stars synced to astronomical calendar on the ecliptic)
 		planets.render(renderPass, quadIndices, currentSunAngleRad, nightFactor, currentRainBrightness, currentMcDays, config);
 
-		// 4. Pixel-art North Star (Polaris, fixed true North -Z)
 		if (config.enableNorthStar && northStarBuffer != null && northStarIndexCount > 0) {
 			renderNorthStar(renderPass, Mth.clamp(nightFactor * 0.95f * config.starBrightnessMultiplier, 0.0f, 1.6f), config);
 		}
 
-		// 5. Shooting Stars
 		shootingStars.render(renderPass, quadIndices, currentTimeSeconds, nightFactor, config);
-
-		// 6. Cold-Biome Auroras
 		auroras.render(renderPass, quadIndices, currentTimeSeconds, nightFactor, inColdBiome, config);
 
 		return renderedCustomStars;
 	}
 
-	private void applyLayerParallax(Matrix4fStack mvStack, float layerParallax, NoctisConfig config) {
+	private void applyLayerParallax(Matrix4fStack mvStack, float layerParallax, SkyConfig config) {
 		float strength = config.starParallaxStrength * layerParallax;
 		if (Math.abs(strength) <= 0.0001f) {
 			return;
@@ -772,7 +705,7 @@ public final class NoctisSkyRenderer implements AutoCloseable {
 		mvStack.rotateX(-pitchRad * strength * 0.55f);
 	}
 
-	private void renderMilkyWay(RenderPass renderPass, float opacity, PoseStack starPoseStack, NoctisConfig config) {
+	private void renderMilkyWay(RenderPass renderPass, float opacity, PoseStack starPoseStack, SkyConfig config) {
 		if (opacity <= 0.004f) {
 			return;
 		}
@@ -788,8 +721,8 @@ public final class NoctisSkyRenderer implements AutoCloseable {
 		);
 
 		GpuBuffer indexBuffer = quadIndices.getBuffer(milkyWayIndexCount);
-		renderPass.pushDebugGroup(() -> "Noctis Milky Way");
-		renderPass.setPipeline(RenderSystem.getCompiledPipeline(NoctisPipelines.SKY_ADDITIVE_QUADS));
+		renderPass.pushDebugGroup(() -> "Better Overworld Sky Milky Way");
+		renderPass.setPipeline(RenderSystem.getCompiledPipeline(SkyPipelines.SKY_ADDITIVE_QUADS));
 		RenderSystem.bindDefaultUniforms(renderPass);
 		renderPass.setUniform("DynamicTransforms", dynamicSlice);
 		renderPass.setVertexBuffer(0, milkyWayBuffer.slice());
@@ -804,11 +737,11 @@ public final class NoctisSkyRenderer implements AutoCloseable {
 		RenderPass renderPass,
 		float brightness,
 		PoseStack starPoseStack,
-		NoctisConfig config
+		SkyConfig config
 	) {
 		Matrix4fStack mvStack = RenderSystem.getModelViewStack();
-		renderPass.pushDebugGroup(() -> "Noctis parallax stars");
-		renderPass.setPipeline(RenderSystem.getCompiledPipeline(NoctisPipelines.SKY_ADDITIVE_QUADS));
+		renderPass.pushDebugGroup(() -> "Better Overworld Sky parallax stars");
+		renderPass.setPipeline(RenderSystem.getCompiledPipeline(SkyPipelines.SKY_ADDITIVE_QUADS));
 		RenderSystem.bindDefaultUniforms(renderPass);
 
 		float speed = config.twinkleSpeed;
@@ -848,12 +781,10 @@ public final class NoctisSkyRenderer implements AutoCloseable {
 					int idx = l * TWINKLE_BUCKETS + b;
 					double t = currentTimeSeconds * speed;
 
-					// Irregular 3-harmonic quasi-periodic shimmer so buckets never sync up
 					float wave = 0.50f * Mth.sin((float) (t * TWINKLE_F1[idx] + TWINKLE_P1[idx]))
 						+ 0.34f * Mth.sin((float) (t * TWINKLE_F2[idx] + TWINKLE_P2[idx]))
 						+ 0.16f * Mth.cos((float) (t * TWINKLE_F3[idx] + TWINKLE_P3[idx]));
 
-					// Slight non-linear dip/sparkle shaping for organic astronomical scintillation
 					float shaped = wave * (0.75f + 0.25f * Math.abs(wave));
 					float mod = Mth.clamp(brightness * (1.0f + shaped * amp), 0.08f, 1.9f);
 
@@ -872,7 +803,7 @@ public final class NoctisSkyRenderer implements AutoCloseable {
 		renderPass.popDebugGroup();
 	}
 
-	private void renderNorthStar(RenderPass renderPass, float brightness, NoctisConfig config) {
+	private void renderNorthStar(RenderPass renderPass, float brightness, SkyConfig config) {
 		float shimmer = config.enableTwinkle
 			? 1.0f + 0.09f * Mth.sin((float) (currentTimeSeconds * config.twinkleSpeed * 0.85))
 			: 1.0f;
@@ -888,8 +819,8 @@ public final class NoctisSkyRenderer implements AutoCloseable {
 		);
 
 		GpuBuffer indexBuffer = quadIndices.getBuffer(northStarIndexCount);
-		renderPass.pushDebugGroup(() -> "Noctis North Star");
-		renderPass.setPipeline(RenderSystem.getCompiledPipeline(NoctisPipelines.SKY_ADDITIVE_QUADS));
+		renderPass.pushDebugGroup(() -> "Better Overworld Sky North Star");
+		renderPass.setPipeline(RenderSystem.getCompiledPipeline(SkyPipelines.SKY_ADDITIVE_QUADS));
 		RenderSystem.bindDefaultUniforms(renderPass);
 		renderPass.setUniform("DynamicTransforms", dynamicSlice);
 		renderPass.setVertexBuffer(0, northStarBuffer.slice());
