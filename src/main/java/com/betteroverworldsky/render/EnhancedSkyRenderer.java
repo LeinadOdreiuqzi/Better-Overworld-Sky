@@ -31,10 +31,13 @@ public final class EnhancedSkyRenderer implements AutoCloseable {
 	private static final int TWINKLE_BUCKETS = 8;
 
 	private static final float[] LAYER_RADIUS = {118.0f, 98.0f, 80.0f};
-	private static final float[] LAYER_PARALLAX = {-0.024f, 0.014f, 0.058f};
+	private static final float[] LAYER_PARALLAX = {-0.026f, 0.016f, 0.062f};
 
 	private static final float MILKY_WAY_RADIUS = 114.0f;
-	private static final float MILKY_WAY_PARALLAX = -0.024f;
+	private static final float MILKY_WAY_PARALLAX = -0.026f;
+	private static final float MILKY_WAY_YAW_OFFSET = 0.36f;
+	// Place Sagittarius Galactic Core at lon = PI so it sweeps gracefully overhead at midnight
+	private static final float SAGITTARIUS_CORE_LON = Mth.PI;
 	private static final float NORTH_STAR_RADIUS = 84.0f;
 
 	private static final float[][] SPECTRAL_PALETTE = {
@@ -195,8 +198,9 @@ public final class EnhancedSkyRenderer implements AutoCloseable {
 			}
 		}
 
-		float tiltRad = config.milkyWayTiltDegrees * Mth.DEG_TO_RAD;
-		Vector3f galacticNormal = new Vector3f(Mth.sin(tiltRad), Mth.cos(tiltRad), 0.16f).normalize();
+		Matrix3f galacticTilt = createGalacticTilt(config);
+		// Exact normal of the Milky Way plane so the 3-layer starfield harmonizes naturally with the galactic band
+		Vector3f galacticNormal = new Vector3f(0.0f, 1.0f, 0.0f).mul(galacticTilt).normalize();
 
 		for (int i = 0; i < count; i++) {
 			float dx = random.nextFloat() * 2.0f - 1.0f;
@@ -217,32 +221,53 @@ public final class EnhancedSkyRenderer implements AutoCloseable {
 
 			if (tier < 0.56f) {
 				layer = 0;
-				sizeFactor = random.nextFloat() * 0.28f;
-				alphaFactor = 0.34f + random.nextFloat() * 0.34f;
+				// Gently pull a small fraction of distant deep stars toward the Milky Way plane for celestial harmony
+				if (random.nextFloat() < 0.22f) {
+					float proj = dir.dot(galacticNormal);
+					dir.fma(-proj * (0.55f + 0.30f * random.nextFloat()), galacticNormal).normalize();
+				}
+				// Astronomical power-law magnitude curve: mostly delicate fine pinpoints
+				float mag = (float) Math.pow(random.nextFloat(), 1.65);
+				sizeFactor = mag * 0.26f;
+				alphaFactor = 0.26f + mag * 0.42f;
 			} else if (tier < 0.89f) {
 				layer = 1;
-				sizeFactor = 0.26f + random.nextFloat() * 0.36f;
-				alphaFactor = 0.64f + random.nextFloat() * 0.28f;
+				float mag = (float) Math.pow(random.nextFloat(), 1.35);
+				sizeFactor = 0.22f + mag * 0.36f;
+				alphaFactor = 0.56f + mag * 0.36f;
 			} else {
 				layer = 2;
-				sizeFactor = 0.58f + random.nextFloat() * 0.42f;
-				alphaFactor = 0.88f + random.nextFloat() * 0.12f;
-				pixelCross = random.nextFloat() < 0.40f;
+				float mag = (float) Math.pow(random.nextFloat(), 1.15);
+				sizeFactor = 0.50f + mag * 0.44f;
+				alphaFactor = 0.84f + mag * 0.16f;
+				pixelCross = random.nextFloat() < 0.38f;
 			}
 
 			float planeProximity = 1.0f - Math.abs(dir.dot(galacticNormal));
-			if (planeProximity > 0.84f) {
-				alphaFactor = Math.min(1.0f, alphaFactor + 0.08f);
+			if (planeProximity > 0.82f) {
+				float boost = (planeProximity - 0.82f) / 0.18f;
+				alphaFactor = Math.min(1.0f, alphaFactor + 0.10f * boost);
 			}
 
 			float radiusScale = LAYER_RADIUS[layer] / 100.0f;
 			float size = Mth.lerp(sizeFactor, config.starMinSize, config.starMaxSize) * radiusScale;
-			int color = pickStarColor(random, config, alphaFactor);
-			float roll = pixelCross ? 0.0f : (float) (random.nextDouble() * Math.PI * 2.0);
+			int color = pickStarColor(random, config, alphaFactor, layer);
+			// Clean harmonic alignment (0° or 45° for subtle depth variety, never awkward diagonal jaggedness)
+			float roll = (layer == 0 && random.nextBoolean()) ? (Mth.HALF_PI * 0.5f) : 0.0f;
 			int bucket = random.nextInt(TWINKLE_BUCKETS);
 
 			layerBuckets[layer][bucket].add(new StarData(dir, size, roll, color, pixelCross));
-			layerQuads[layer] += pixelCross ? 5 : 1;
+			// Quad budget per depth layer:
+			// Layer 0 (far pinpoint): 1 quad
+			// Layer 1 (mid luminous pixel): 2 quads (subtle spectral diamond aura + incandescent core)
+			// Layer 2 (near foreground): 3 quads for single jewel star, or 6 quads for pixel-art cross + aura
+			if (layer == 0) {
+				layerQuads[layer] += 1;
+			} else if (layer == 1) {
+				layerQuads[layer] += 2;
+			} else {
+				layerQuads[layer] += pixelCross ? 6 : 3;
+			}
 		}
 
 		Vector3f up = new Vector3f(0.0f, 1.0f, 0.0f);
@@ -273,23 +298,50 @@ public final class EnhancedSkyRenderer implements AutoCloseable {
 							.rotateTowards(new Vector3f(center).negate(), refUp)
 							.rotateZ(-star.roll);
 
-						if (star.pixelCross) {
-							float px = star.size * 0.82f;
-							int r = ARGB.red(star.color);
-							int g = ARGB.green(star.color);
-							int bl = ARGB.blue(star.color);
-							int a = ARGB.alpha(star.color);
-							int armColor = ARGB.color((int) (a * 0.44f), r, g, bl);
+						int r = ARGB.red(star.color);
+						int g = ARGB.green(star.color);
+						int bl = ARGB.blue(star.color);
+						int a = ARGB.alpha(star.color);
 
-							emitPixelAt(builder, center, rot, 0.0f, 0.0f, px, star.color);
+						if (l == 0) {
+							// Distant background pinpoint: crisp, understated, blends into Milky Way depth
+							emitStarQuad(builder, center, rot, star.size, star.size, star.color);
+							bucketQuads += 1;
+						} else if (l == 1) {
+							// Mid-field luminous 1-pixel star: faint 45° spectral diamond aura + incandescent near-white core
+							Matrix3f diamondRot = new Matrix3f(rot).rotateZ(Mth.HALF_PI * 0.5f);
+							int haloColor = ARGB.color((int) (a * 0.17f), r, g, bl);
+							int coreColor = hotCoreColor(r, g, bl, a, 0.62f);
+
+							emitStarQuad(builder, center, diamondRot, star.size * 2.05f, star.size * 2.05f, haloColor);
+							emitStarQuad(builder, center, rot, star.size * 0.86f, star.size * 0.86f, coreColor);
+							bucketQuads += 2;
+						} else if (star.pixelCross) {
+							// Near prominent Vanilla+ 3x3 pixel cross with soft spectral aura & incandescent center
+							float px = star.size * 0.80f;
+							Matrix3f diamondRot = new Matrix3f(rot).rotateZ(Mth.HALF_PI * 0.5f);
+							int auraColor = ARGB.color((int) (a * 0.16f), r, g, bl);
+							int armColor = ARGB.color((int) (a * 0.46f), r, g, bl);
+							int coreColor = hotCoreColor(r, g, bl, a, 0.72f);
+
+							emitStarQuad(builder, center, diamondRot, px * 3.1f, px * 3.1f, auraColor);
+							emitPixelAt(builder, center, rot, 0.0f, 0.0f, px, coreColor);
 							emitPixelAt(builder, center, rot, 1.0f, 0.0f, px, armColor);
 							emitPixelAt(builder, center, rot, -1.0f, 0.0f, px, armColor);
 							emitPixelAt(builder, center, rot, 0.0f, 1.0f, px, armColor);
 							emitPixelAt(builder, center, rot, 0.0f, -1.0f, px, armColor);
-							bucketQuads += 5;
+							bucketQuads += 6;
 						} else {
-							emitStarQuad(builder, center, rot, star.size, star.size, star.color);
-							bucketQuads += 1;
+							// Near foreground jewel 1-pixel star: soft outer diamond aura + inner bloom + crisp hot-white core
+							Matrix3f diamondRot = new Matrix3f(rot).rotateZ(Mth.HALF_PI * 0.5f);
+							int outerAura = ARGB.color((int) (a * 0.11f), r, g, bl);
+							int innerAura = ARGB.color((int) (a * 0.24f), r, g, bl);
+							int coreColor = hotCoreColor(r, g, bl, a, 0.74f);
+
+							emitStarQuad(builder, center, diamondRot, star.size * 2.95f, star.size * 2.95f, outerAura);
+							emitStarQuad(builder, center, rot, star.size * 1.72f, star.size * 1.72f, innerAura);
+							emitStarQuad(builder, center, rot, star.size * 0.84f, star.size * 0.84f, coreColor);
+							bucketQuads += 3;
 						}
 					}
 
@@ -343,7 +395,14 @@ public final class EnhancedSkyRenderer implements AutoCloseable {
 		builder.addVertex(new Vector3f(ox - halfPx, oy - halfPx, 0.0f).mul(rot).add(center)).setColor(argb);
 	}
 
-	private static int pickStarColor(RandomSource random, SkyConfig config, float alphaFactor) {
+	private static int hotCoreColor(int r, int g, int b, int a, float whiteBlend) {
+		int hr = (int) Mth.lerp(whiteBlend, r, 255.0f);
+		int hg = (int) Mth.lerp(whiteBlend, g, 255.0f);
+		int hb = (int) Mth.lerp(whiteBlend, b, 255.0f);
+		return ARGB.color(a, hr, hg, hb);
+	}
+
+	private static int pickStarColor(RandomSource random, SkyConfig config, float alphaFactor, int layer) {
 		float r = 1.0f;
 		float g = 1.0f;
 		float b = 1.0f;
@@ -358,10 +417,16 @@ public final class EnhancedSkyRenderer implements AutoCloseable {
 					break;
 				}
 			}
-			float sat = config.starColorSaturation;
-			r = Mth.clamp(Mth.lerp(sat, 1.0f, SPECTRAL_PALETTE[idx][0]), 0.0f, 1.0f);
-			g = Mth.clamp(Mth.lerp(sat, 1.0f, SPECTRAL_PALETTE[idx][1]), 0.0f, 1.0f);
-			b = Mth.clamp(Mth.lerp(sat, 1.0f, SPECTRAL_PALETTE[idx][2]), 0.0f, 1.0f);
+			// Distant layer 0 is slightly cooler & softer to enhance atmospheric depth with parallax
+			float layerSat = layer == 0 ? config.starColorSaturation * 0.72f : config.starColorSaturation;
+			r = Mth.clamp(Mth.lerp(layerSat, 1.0f, SPECTRAL_PALETTE[idx][0]), 0.0f, 1.0f);
+			g = Mth.clamp(Mth.lerp(layerSat, 1.0f, SPECTRAL_PALETTE[idx][1]), 0.0f, 1.0f);
+			b = Mth.clamp(Mth.lerp(layerSat, 1.0f, SPECTRAL_PALETTE[idx][2]), 0.0f, 1.0f);
+			if (layer == 0) {
+				r = Mth.lerp(0.16f, r, 0.80f);
+				g = Mth.lerp(0.16f, g, 0.86f);
+				b = Mth.lerp(0.16f, b, 0.98f);
+			}
 		}
 		int a = (int) (Mth.clamp(alphaFactor, 0.0f, 1.0f) * 255.0f);
 		return ARGB.color(a, (int) (r * 255.0f), (int) (g * 255.0f), (int) (b * 255.0f));
@@ -402,79 +467,134 @@ public final class EnhancedSkyRenderer implements AutoCloseable {
 		builder.addVertex(p3).setColor(edgeZeroColor);
 	}
 
-	private void buildMilkyWay(SkyConfig config) {
-		int broadCloudPatches = 1400;
-		int knotCloudPatches = 950;
-		int dustStars = config.milkyWayDustStars;
-
+	private static Matrix3f createGalacticTilt(SkyConfig config) {
 		float tiltRad = config.milkyWayTiltDegrees * Mth.DEG_TO_RAD;
-		Matrix3f galacticTilt = new Matrix3f().rotationZ(tiltRad).rotateY(0.52f);
+		return new Matrix3f().rotationZ(tiltRad).rotateY(MILKY_WAY_YAW_OFFSET);
+	}
+
+	/**
+	 * Builds a refined, natural true-color Milky Way harmonized with the starfield:
+	 *  - Layer 1: Continuous structured 96x12 geodesic mesh veil (silky smooth, zero blotches or gaps,
+	 *    accurate Sagittarius bulge, Scutum/Cygnus/Carina clouds, faint anticenter, and subtle Great Rift).
+	 *  - Layer 2: Delicate low-alpha feathered star-cloud wisps enriching organic texture along the bright arms.
+	 *  - Layer 3: Two-scale spectral-matched micro-star dust field melting seamlessly into the night sky stars.
+	 *
+	 * Uses desaturated, authentic dark-sky colors (warm pale ivory-sand core, silvery-pearl arms, misty slate-blue rim).
+	 */
+	private void buildMilkyWay(SkyConfig config) {
+		Matrix3f galacticTilt = createGalacticTilt(config);
 		RandomSource random = RandomSource.createThreadLocalInstance(config.starSeed ^ 0x6A09E667L);
 
 		Vector3f up = new Vector3f(0.0f, 1.0f, 0.0f);
 		Vector3f fallbackUp = new Vector3f(1.0f, 0.0f, 0.0f);
 
-		// Part A: Soft feathered cloud patches using TRIANGLES (zero degenerate triangles, no index buffer needed)
-		int maxCloudVertices = (broadCloudPatches + knotCloudPatches) * 12;
+		int lonSteps = 96;
+		int latSteps = 12; // 13 latitude rings spanning [-1, +1] across the band (tapered cleanly to alpha=0 at edges)
+		int veilVertices = lonSteps * latSteps * 6;
+		int wispPatches = 900;
+		int maxCloudVertices = veilVertices + wispPatches * 12;
+
+		// Part A: Silky continuous galactic veil + delicate low-alpha organic wisps (TRIANGLES)
 		try (ByteBufferBuilder cloudByteBuf = ByteBufferBuilder.exactlySized(
 			maxCloudVertices * DefaultVertexFormat.POSITION_COLOR.getVertexSize()
 		)) {
 			BufferBuilder builder = new BufferBuilder(cloudByteBuf, PrimitiveTopology.TRIANGLES, DefaultVertexFormat.POSITION_COLOR);
 			int emittedVerts = 0;
 
-			for (int i = 0; i < broadCloudPatches; i++) {
-				float lon = random.nextFloat() * Mth.TWO_PI;
-				float coreStrength = galacticCoreStrength(lon);
-				float spreadWidth = 0.25f + 0.14f * coreStrength;
-				float latOffset = ((random.nextFloat() + random.nextFloat() + random.nextFloat()) / 3.0f - 0.5f) * 2.0f * spreadWidth;
-				float lat = galacticPlaneCenterLat(lon) + latOffset;
+			// 1. Precompute structured 96x13 geodesic grid for seamless, silky galactic continuum
+			Vector3f[][] gridPos = new Vector3f[lonSteps][latSteps + 1];
+			int[][] gridColor = new int[lonSteps][latSteps + 1];
 
-				float density = galacticCloudDensity(lon, lat, latOffset, spreadWidth, coreStrength);
-				if (density < 0.07f) {
-					continue;
+			for (int i = 0; i < lonSteps; i++) {
+				float lon = ((float) i / lonSteps) * Mth.TWO_PI;
+				float l = wrapSignedAngle(lon - SAGITTARIUS_CORE_LON);
+				float core = milkyWayCoreWeight(l);
+				float armProfile = milkyWayLongitudeProfile(l);
+				float centerLat = milkyWayPlaneWarp(l);
+				// Realistic silhouette: wider gently-flared Sagittarius bulge, sleeker anticenter
+				float halfWidth = 0.145f + 0.175f * core + 0.035f * armProfile;
+
+				for (int j = 0; j <= latSteps; j++) {
+					float v = ((float) j / latSteps) * 2.0f - 1.0f; // -1..+1
+					// Slightly concentrate rings near center for sharp Great Rift detail
+					float shapedV = Math.signum(v) * (0.65f * Math.abs(v) + 0.35f * v * v);
+					float latOffset = shapedV * halfWidth;
+					float lat = centerLat + latOffset;
+
+					gridPos[i][j] = spherePoint(lon, lat, MILKY_WAY_RADIUS, galacticTilt);
+
+					if (j == 0 || j == latSteps) {
+						int edgeRgb = milkyWayNaturalColor(l, core, latOffset, 0.0f, false);
+						gridColor[i][j] = edgeRgb;
+					} else {
+						float density = milkyWayDensity(l, latOffset, halfWidth, core, armProfile);
+						// Smooth cosine edge taper guarantees zero visible boundary seam
+						float edgeFade = Mth.cos(Math.abs(v) * Mth.HALF_PI);
+						float veilAlpha = density * edgeFade * (0.28f + 0.14f * core);
+						gridColor[i][j] = milkyWayNaturalColor(l, core, latOffset, veilAlpha, false);
+					}
 				}
-
-				Vector3f pos = spherePoint(lon, lat, MILKY_WAY_RADIUS, galacticTilt);
-				Vector3f dir = new Vector3f(pos).normalize();
-				Vector3f refUp = Math.abs(dir.y) > 0.97f ? fallbackUp : up;
-				float roll = (float) (random.nextDouble() * Math.PI * 2.0);
-				Matrix3f rot = new Matrix3f().rotateTowards(new Vector3f(pos).negate(), refUp).rotateZ(roll);
-
-				float baseSize = 3.2f + random.nextFloat() * 2.4f;
-				float halfW = baseSize * (1.15f + random.nextFloat() * 0.35f);
-				float halfH = baseSize * (0.78f + random.nextFloat() * 0.25f);
-				float alpha = density * (0.14f + 0.07f * random.nextFloat());
-				int centerColor = milkyWayCloudColor(coreStrength, density, alpha, false);
-				int edgeZero = ARGB.color(0, ARGB.red(centerColor), ARGB.green(centerColor), ARGB.blue(centerColor));
-				emitSoftCloudTriangles(builder, pos, rot, halfW, halfH, centerColor, edgeZero);
-				emittedVerts += 12;
 			}
 
-			for (int i = 0; i < knotCloudPatches; i++) {
-				float lon = random.nextFloat() * Mth.TWO_PI;
-				float coreStrength = galacticCoreStrength(lon);
-				float spreadWidth = 0.15f + 0.09f * coreStrength;
-				float side = random.nextBoolean() ? 1.0f : -1.0f;
-				float distFromCenter = (0.030f + random.nextFloat() * spreadWidth * 0.78f);
-				float latOffset = side * distFromCenter;
-				float lat = galacticPlaneCenterLat(lon) + latOffset;
+			for (int i = 0; i < lonSteps; i++) {
+				int nextI = (i + 1) % lonSteps;
+				for (int j = 0; j < latSteps; j++) {
+					Vector3f p00 = gridPos[i][j];
+					Vector3f p10 = gridPos[nextI][j];
+					Vector3f p11 = gridPos[nextI][j + 1];
+					Vector3f p01 = gridPos[i][j + 1];
 
-				float density = galacticCloudDensity(lon, lat, latOffset, spreadWidth, coreStrength);
-				if (density < 0.13f) {
+					int c00 = gridColor[i][j];
+					int c10 = gridColor[nextI][j];
+					int c11 = gridColor[nextI][j + 1];
+					int c01 = gridColor[i][j + 1];
+
+					builder.addVertex(p00).setColor(c00);
+					builder.addVertex(p10).setColor(c10);
+					builder.addVertex(p11).setColor(c11);
+
+					builder.addVertex(p00).setColor(c00);
+					builder.addVertex(p11).setColor(c11);
+					builder.addVertex(p01).setColor(c01);
+					emittedVerts += 6;
+				}
+			}
+
+			// 2. Delicate, overlapping low-alpha organic star-cloud wisps (adds soft depth without patchy blobs)
+			for (int i = 0; i < wispPatches; i++) {
+				float lon = random.nextFloat() * Mth.TWO_PI;
+				float l = wrapSignedAngle(lon - SAGITTARIUS_CORE_LON);
+				float core = milkyWayCoreWeight(l);
+				float armProfile = milkyWayLongitudeProfile(l);
+				float halfWidth = 0.11f + 0.12f * core;
+
+				float latOffset;
+				// Gently accentuate the luminous star-cloud banks bordering the Great Rift
+				if (l > -0.35f && l < 1.55f && random.nextFloat() < 0.65f) {
+					float side = random.nextFloat() < 0.55f ? 1.0f : -1.0f;
+					latOffset = side * (0.032f + Math.abs(gaussianApprox(random)) * halfWidth * 0.85f);
+				} else {
+					latOffset = gaussianApprox(random) * halfWidth;
+				}
+				float lat = milkyWayPlaneWarp(l) + latOffset;
+
+				float density = milkyWayDensity(l, latOffset, halfWidth, core, armProfile);
+				if (density < 0.16f) {
 					continue;
 				}
 
-				Vector3f pos = spherePoint(lon, lat, MILKY_WAY_RADIUS - 0.35f, galacticTilt);
+				Vector3f pos = spherePoint(lon, lat, MILKY_WAY_RADIUS - 0.25f, galacticTilt);
 				Vector3f dir = new Vector3f(pos).normalize();
 				Vector3f refUp = Math.abs(dir.y) > 0.97f ? fallbackUp : up;
 				float roll = (float) (random.nextDouble() * Math.PI * 2.0);
 				Matrix3f rot = new Matrix3f().rotateTowards(new Vector3f(pos).negate(), refUp).rotateZ(roll);
 
-				float baseSize = 1.45f + random.nextFloat() * 1.15f;
-				float halfW = baseSize * (1.1f + random.nextFloat() * 0.3f);
-				float halfH = baseSize * (0.8f + random.nextFloat() * 0.25f);
-				float alpha = density * (0.19f + 0.10f * random.nextFloat());
-				int centerColor = milkyWayCloudColor(coreStrength, density, alpha, true);
+				// Broad, whisper-soft wisps so individual shapes never stand out
+				float baseSize = 2.4f + random.nextFloat() * 2.2f;
+				float halfW = baseSize * (1.35f + random.nextFloat() * 0.35f);
+				float halfH = baseSize * (0.72f + random.nextFloat() * 0.25f);
+				float alpha = density * (0.065f + 0.045f * random.nextFloat());
+				int centerColor = milkyWayNaturalColor(l, core, latOffset, alpha, true);
 				int edgeZero = ARGB.color(0, ARGB.red(centerColor), ARGB.green(centerColor), ARGB.blue(centerColor));
 				emitSoftCloudTriangles(builder, pos, rot, halfW, halfH, centerColor, edgeZero);
 				emittedVerts += 12;
@@ -484,7 +604,7 @@ public final class EnhancedSkyRenderer implements AutoCloseable {
 				try (MeshData mesh = builder.buildOrThrow()) {
 					this.milkyWayCloudVertexCount = mesh.drawState().vertexCount();
 					this.milkyWayCloudsBuffer = RenderSystem.getDevice().createBuffer(
-						() -> "Better Overworld Sky Milky Way clouds",
+						() -> "Better Overworld Sky Milky Way veil",
 						GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_COPY_DST,
 						mesh.vertexBuffer()
 					);
@@ -492,7 +612,8 @@ public final class EnhancedSkyRenderer implements AutoCloseable {
 			}
 		}
 
-		// Part B: Crisp Vanilla+ micro-star dust grains (QUADS)
+		// Part B: Two-scale spectral-harmonized micro-star dust field (bridges the veil seamlessly into the sky stars)
+		int dustStars = Math.max(config.milkyWayDustStars, 0);
 		if (dustStars > 0) {
 			try (ByteBufferBuilder starByteBuf = ByteBufferBuilder.exactlySized(
 				dustStars * 4 * DefaultVertexFormat.POSITION_COLOR.getVertexSize()
@@ -502,27 +623,37 @@ public final class EnhancedSkyRenderer implements AutoCloseable {
 
 				for (int i = 0; i < dustStars; i++) {
 					float lon = random.nextFloat() * Mth.TWO_PI;
-					float coreStrength = galacticCoreStrength(lon);
-					float spreadWidth = 0.22f + 0.10f * coreStrength;
-					float latOffset = ((random.nextFloat() + random.nextFloat() + random.nextFloat()) / 3.0f - 0.5f) * 2.0f * spreadWidth;
-					float lat = galacticPlaneCenterLat(lon) + latOffset;
+					float l = wrapSignedAngle(lon - SAGITTARIUS_CORE_LON);
+					float core = milkyWayCoreWeight(l);
+					float armProfile = milkyWayLongitudeProfile(l);
+					float halfWidth = 0.13f + 0.14f * core + 0.03f * armProfile;
+					float latOffset = gaussianApprox(random) * halfWidth;
+					float lat = milkyWayPlaneWarp(l) + latOffset;
 
-					float density = galacticCloudDensity(lon, lat, latOffset, spreadWidth, coreStrength);
-					if (random.nextFloat() > density * 1.15f) {
+					float density = milkyWayDensity(l, latOffset, halfWidth, core, armProfile);
+					if (random.nextFloat() > density * 1.18f) {
 						continue;
 					}
 
-					Vector3f pos = spherePoint(lon, lat, MILKY_WAY_RADIUS - 0.7f, galacticTilt);
+					Vector3f pos = spherePoint(lon, lat, MILKY_WAY_RADIUS - 0.65f, galacticTilt);
 					Vector3f dir = new Vector3f(pos).normalize();
 					Vector3f refUp = Math.abs(dir.y) > 0.97f ? fallbackUp : up;
 					Matrix3f rot = new Matrix3f().rotateTowards(new Vector3f(pos).negate(), refUp);
 
-					float size = 0.06f + random.nextFloat() * 0.085f;
-					float alpha = Mth.clamp(0.26f + 0.65f * density * (0.5f + 0.5f * random.nextFloat()), 0.0f, 0.95f);
+					// 70% ultra-fine shimmering unresolved starlight, 30% crisp faint resolved stars
+					boolean resolved = random.nextFloat() < 0.30f;
+					float size = resolved
+						? (0.068f + random.nextFloat() * 0.052f)
+						: (0.038f + random.nextFloat() * 0.036f);
+					float alpha = resolved
+						? Mth.clamp(0.42f + 0.48f * density * (0.5f + 0.5f * random.nextFloat()), 0.0f, 0.90f)
+						: Mth.clamp(0.16f + 0.38f * density * (0.4f + 0.6f * random.nextFloat()), 0.0f, 0.60f);
 
-					int r = (int) Mth.lerp(coreStrength, 165.0f, 245.0f);
-					int g = (int) Mth.lerp(coreStrength, 185.0f, 228.0f);
-					int b = (int) Mth.lerp(coreStrength, 250.0f, 248.0f);
+					// Restrained natural star temperatures: warm pale ivory in Sagittarius bulge, cool silver-blue in arms
+					float warmMix = Mth.clamp(core * 0.78f + (random.nextFloat() * 0.24f - 0.10f), 0.0f, 1.0f);
+					int r = (int) Mth.lerp(warmMix, 198.0f, 242.0f);
+					int g = (int) Mth.lerp(warmMix, 212.0f, 228.0f);
+					int b = (int) Mth.lerp(warmMix, 244.0f, 204.0f);
 					int color = ARGB.color((int) (alpha * 255.0f), r, g, b);
 					emitStarQuad(builder, pos, rot, size, size, color);
 					emittedQuads++;
@@ -542,39 +673,92 @@ public final class EnhancedSkyRenderer implements AutoCloseable {
 		}
 	}
 
-	private static float galacticCoreStrength(float lon) {
-		float d = 0.5f + 0.5f * Mth.cos(lon - 1.15f);
-		return d * d;
+	private static float milkyWayCoreWeight(float lRad) {
+		float sigma = 0.52f;
+		return (float) Math.exp(-(lRad * lRad) / (2.0f * sigma * sigma));
 	}
 
-	private static float galacticPlaneCenterLat(float lon) {
-		return 0.045f * Mth.sin(lon * 2.0f + 0.35f) + 0.022f * Mth.cos(lon * 5.0f - 0.7f);
+	private static float milkyWayLongitudeProfile(float lRad) {
+		// Real Milky Way brightness distribution: Sagittarius Core (0°), Scutum (+27°), Cygnus (+75°), Carina (-72°), subtle anticenter (±180°)
+		float sag = (float) Math.exp(-sq(lRad / 0.50f)) * 0.92f;
+		float scutum = (float) Math.exp(-sq((lRad - 0.47f) / 0.30f)) * 0.50f;
+		float cygnus = (float) Math.exp(-sq((lRad - 1.32f) / 0.44f)) * 0.48f;
+		float carina = (float) Math.exp(-sq((lRad + 1.25f) / 0.48f)) * 0.52f;
+		return Mth.clamp(0.30f + sag * 0.68f + scutum * 0.38f + cygnus * 0.36f + carina * 0.38f, 0.28f, 1.22f);
 	}
 
-	private static float galacticCloudDensity(float lon, float lat, float latOffset, float spreadWidth, float coreStrength) {
-		float normLat = Math.abs(latOffset) / Math.max(0.05f, spreadWidth);
-		float band = Mth.clamp(1.0f - normLat * normLat, 0.0f, 1.0f);
-
-		float clump = 0.55f
-			+ 0.24f * Mth.sin(lon * 4.0f + lat * 12.0f + 0.6f)
-			+ 0.14f * Mth.cos(lon * 9.0f - lat * 18.0f - 1.2f)
-			+ 0.09f * Mth.sin(lon * 15.0f + lat * 26.0f);
-
-		float riftCenter = 0.015f * Mth.sin(lon * 3.0f - 0.4f) + 0.008f * Mth.cos(lon * 7.0f + 1.1f);
-		float riftDist = (latOffset - riftCenter) / 0.048f;
-		float riftDepth = (0.48f + 0.40f * coreStrength) * (float) Math.exp(-(riftDist * riftDist));
-		float riftMask = Mth.clamp(1.0f - riftDepth, 0.12f, 1.0f);
-
-		return Mth.clamp(band * clump * riftMask * (0.68f + 0.52f * coreStrength), 0.0f, 1.0f);
+	private static float milkyWayPlaneWarp(float lRad) {
+		return 0.026f * Mth.sin(lRad) + 0.014f * Mth.cos(lRad * 2.0f - 0.4f);
 	}
 
-	private static int milkyWayCloudColor(float coreStrength, float density, float alpha, boolean isKnot) {
-		float warm = Mth.clamp(coreStrength * 0.85f + (isKnot ? 0.15f : 0.0f), 0.0f, 1.0f);
-		int r = (int) Mth.lerp(warm, isKnot ? 132 : 82, isKnot ? 228 : 178);
-		int g = (int) Mth.lerp(warm, isKnot ? 152 : 104, isKnot ? 210 : 168);
-		int b = (int) Mth.lerp(warm, isKnot ? 218 : 176, isKnot ? 236 : 212);
-		int a = (int) (Mth.clamp(alpha * (0.75f + 0.25f * density), 0.0f, 1.0f) * 255.0f);
+	private static float milkyWayDensity(float lRad, float latOffset, float halfWidth, float core, float armProfile) {
+		float normLat = Math.abs(latOffset) / Math.max(0.045f, halfWidth);
+		float band = (float) Math.exp(-(normLat * normLat) * 1.75f);
+
+		// Smooth multi-scale cloud texture (gentle, organic, never harsh)
+		float clump = 0.72f
+			+ 0.16f * Mth.sin(lRad * 4.0f + latOffset * 11.0f + 0.5f)
+			+ 0.10f * Mth.cos(lRad * 9.0f - latOffset * 18.0f - 1.1f)
+			+ 0.06f * Mth.sin(lRad * 15.0f + latOffset * 25.0f);
+
+		// Natural Great Rift dust lane (Cygnus -> Aquila -> Ophiuchus -> Sagittarius) carved smoothly without black stains
+		float riftMask = 1.0f;
+		if (lRad > -0.52f && lRad < 1.68f) {
+			float riftEnvelope = Mth.sin(((lRad + 0.52f) / 2.20f) * Mth.PI);
+			float spine = 0.015f * Mth.sin(lRad * 3.0f + 0.35f) + 0.008f * Mth.cos(lRad * 6.0f - 0.7f);
+			float width = (lRad > 0.08f && lRad < 1.05f) ? 0.044f : 0.032f;
+			float d = (latOffset - spine) / width;
+			float depth = (0.58f + 0.22f * core) * riftEnvelope;
+			riftMask = 1.0f - depth * (float) Math.exp(-(d * d));
+		}
+
+		// Subtle Coalsack dark pocket near Carina-Crux (l ≈ -57°)
+		float coalDl = (lRad + 0.99f) / 0.07f;
+		float coalDb = (latOffset + 0.018f) / 0.038f;
+		float coalsack = 1.0f - 0.52f * (float) Math.exp(-(coalDl * coalDl + coalDb * coalDb));
+
+		return Mth.clamp(band * clump * riftMask * coalsack * armProfile * (0.76f + 0.28f * core), 0.0f, 1.0f);
+	}
+
+	/**
+	 * True-color desaturated dark-sky palette:
+	 * - Outer haze & anticenter: soft misty slate-silver / pale steel-blue (no saturated indigo/purple)
+	 * - Luminous arms (Scutum / Cygnus / Carina): delicate pearl-silver
+	 * - Galactic Core (Sagittarius): understated warm parchment / pale champagne-ivory
+	 */
+	private static int milkyWayNaturalColor(float lRad, float core, float latOffset, float alpha, boolean isWisp) {
+		float scutumCygnus = (float) Math.exp(-sq((lRad - 0.47f) / 0.35f)) * 0.42f
+			+ (float) Math.exp(-sq((lRad - 1.32f) / 0.42f)) * 0.28f;
+		float warm = Mth.clamp(core * 0.88f + scutumCygnus * 0.26f, 0.0f, 1.0f);
+		float edgeCool = Mth.clamp(Math.abs(latOffset) * 4.2f, 0.0f, 1.0f);
+		warm *= (1.0f - 0.40f * edgeCool);
+
+		// Carefully desaturated celestial RGB ranges (harmonizes effortlessly with Minecraft's night sky & star palette)
+		float baseR = Mth.lerp(warm, isWisp ? 168.0f : 124.0f, isWisp ? 222.0f : 196.0f);
+		float baseG = Mth.lerp(warm, isWisp ? 182.0f : 140.0f, isWisp ? 206.0f : 182.0f);
+		float baseB = Mth.lerp(warm, isWisp ? 214.0f : 176.0f, isWisp ? 188.0f : 170.0f);
+
+		// Subtle cooling toward the dim outer edges of the galactic halo
+		int r = (int) Mth.lerp(edgeCool * 0.35f, baseR, 108.0f);
+		int g = (int) Mth.lerp(edgeCool * 0.35f, baseG, 126.0f);
+		int b = (int) Mth.lerp(edgeCool * 0.35f, baseB, 162.0f);
+		int a = (int) (Mth.clamp(alpha, 0.0f, 1.0f) * 255.0f);
 		return ARGB.color(a, r, g, b);
+	}
+
+	private static float gaussianApprox(RandomSource rng) {
+		return ((rng.nextFloat() + rng.nextFloat() + rng.nextFloat()) / 3.0f - 0.5f) * 2.0f;
+	}
+
+	private static float wrapSignedAngle(float rad) {
+		float a = rad % Mth.TWO_PI;
+		if (a > Mth.PI) a -= Mth.TWO_PI;
+		if (a < -Mth.PI) a += Mth.TWO_PI;
+		return a;
+	}
+
+	private static float sq(float v) {
+		return v * v;
 	}
 
 	private static Vector3f spherePoint(float lon, float lat, float radius, Matrix3f tilt) {
